@@ -13,6 +13,7 @@ This repository contains various plugins for [Headlamp](https://headlamp.dev/), 
 - **[Kubeconfig](buttah-kubeconfig/README.md)**: Download a kubeconfig. The server and OIDC client come from `buttah-kubeconfig-config/config.json`.
 - **[Cleaner](cleaner/README.md)**: Manage k8s-cleaner policies, latest reports, Lua selectors, manual runs, and rollback. Includes a live development workflow for kind.
 - **KubeVirt**: Adds support for managing KubeVirt resources like Virtual Machines and Instances.
+- **[kagent](kagent/README.md)**: Inspect kagent 1.0 agents, stream A2A chat, and browse runtime sessions.
 
 - **Web Proxy**: (Placeholder - under development)
 

@@ -1,0 +1,5 @@
+kagent Headlamp plugin
+
+This plugin talks to kagent 1.0 custom resources (api.kagent.dev/v1alpha3) and
+Agent Substrate resources (ate.dev/v1). It uses Headlamp plugin APIs and does
+not bundle kagent or Substrate source.
