@@ -25,7 +25,6 @@ import { AgentCard, ChatTurn, fetchAgentCard, streamChat } from './a2a';
 import {
   deleteResource,
   discoverAccessibleNamespaces,
-  discoverMemoryDescriptor,
   getObject,
   listResources,
   resourcePermissions,
@@ -220,7 +219,7 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
         </Alert>
       ))}
       {view === 'overview' ? (
-        <Overview items={items} namespaces={namespaces} cluster={cluster} />
+        <Overview items={items} namespaces={namespaces} />
       ) : (
         descriptor && (
           <ResourceTable
@@ -275,27 +274,10 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
   );
 }
 
-function Overview({
-  items,
-  namespaces,
-  cluster,
-}: {
-  items: Manifest[];
-  namespaces: string[];
-  cluster: string;
-}) {
-  const [memoryApi, setMemoryApi] = useState(
-    `${resources.memories.group}/${resources.memories.version}`
-  );
-  useEffect(() => {
-    void discoverMemoryDescriptor(cluster).then(descriptor => {
-      setMemoryApi(`${descriptor.group}/${descriptor.version}`);
-    });
-  }, [cluster]);
+function Overview({ items, namespaces }: { items: Manifest[]; namespaces: string[] }) {
   const counts = Object.values(resources).map(descriptor => ({
     descriptor,
     count: items.filter(item => item.kind === descriptor.kind).length,
-    api: descriptor.id === 'memories' ? memoryApi : `${descriptor.group}/${descriptor.version}`,
   }));
   return (
     <Stack spacing={2}>
@@ -308,7 +290,8 @@ function Overview({
           { label: 'Resource', getter: (row: (typeof counts)[number]) => row.descriptor.label },
           {
             label: 'API',
-            getter: (row: (typeof counts)[number]) => row.api,
+            getter: (row: (typeof counts)[number]) =>
+              `${row.descriptor.group}/${row.descriptor.version}`,
           },
           { label: 'Count', getter: (row: (typeof counts)[number]) => row.count },
           {
@@ -458,13 +441,6 @@ function DetailPage({
         ].filter(Boolean),
       }}
     >
-      {descriptor.kind === 'Memory' && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          kagent 1.0.3 does not ship a Memory CRD. Memory is configured on Harness
-          `spec.kagent.memory`. This view lists Memory resources when the cluster serves `memories`
-          (`api.kagent.dev` or legacy `kagent.dev`).
-        </Alert>
-      )}
       {actionError && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {actionError}

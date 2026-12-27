@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   chatAccess,
-  memoryApiCandidates,
   normalizeProxyBase,
   readyLabel,
   resolveQueryNamespaces,
@@ -17,12 +16,30 @@ describe('CRD helpers', () => {
       '/apis/api.kagent.dev/v1alpha3/namespaces/kagent/agents/assistant'
     );
     expect(resourcePath(resources.sandboxconfigs)).toBe('/apis/ate.dev/v1/sandboxconfigs');
-    expect(resourcePath(resources.memories, 'team-a', 'shared')).toBe(
-      '/apis/api.kagent.dev/v1alpha3/namespaces/team-a/memories/shared'
+    expect(resourcePath(resources.workerpools, 'team-a', 'tenant-pool')).toBe(
+      '/apis/ate.dev/v1/namespaces/team-a/workerpools/tenant-pool'
     );
   });
 
-  it('summarizes Agent, Harness, Memory, and WorkerPool specs', () => {
+  it('registers only kagent 1.0.3 and Substrate 1.0 CRDs', () => {
+    const plurals = Object.values(resources).map(item => item.plural);
+    expect(plurals).toEqual([
+      'agents',
+      'agenttemplates',
+      'harnesses',
+      'modelconfigs',
+      'egresspolicies',
+      'remotemcpservers',
+      'workerpools',
+      'sandboxconfigs',
+    ]);
+    expect(plurals).not.toContain('memories');
+    expect(plurals).not.toContain('sandboxes');
+    expect(resources.sandboxconfigs.group).toBe('ate.dev');
+    expect(resources.workerpools.group).toBe('ate.dev');
+  });
+
+  it('summarizes Agent, Harness memory config, and WorkerPool specs', () => {
     expect(
       specSummary({
         apiVersion: 'api.kagent.dev/v1alpha3',
@@ -47,17 +64,15 @@ describe('CRD helpers', () => {
     ).toBe('gvisor');
     expect(
       specSummary({
-        apiVersion: 'kagent.dev/v1alpha1',
-        kind: 'Memory',
-        metadata: { name: 'shared' },
-        spec: { provider: 'Pinecone', pinecone: { indexHost: 'memory.example.com' } },
-      })
-    ).toEqual(
-      expect.arrayContaining([
-        { label: 'Provider', value: 'Pinecone' },
-        { label: 'Index host', value: 'memory.example.com' },
-      ])
-    );
+        apiVersion: 'api.kagent.dev/v1alpha3',
+        kind: 'Harness',
+        metadata: { name: 'tenant-harness' },
+        spec: {
+          kagent: { memory: { modelConfigRef: { name: 'embedding-model-config' } } },
+          substrate: { workerPoolRef: { name: 'tenant-pool' } },
+        },
+      }).find(row => row.label === 'Memory model')?.value
+    ).toBe('embedding-model-config');
   });
 
   it('reads Ready and Accepted conditions', () => {
@@ -80,11 +95,6 @@ describe('CRD helpers', () => {
     expect(normalizeProxyBase(undefined)).toBe('/kagent-api');
     expect(normalizeProxyBase('/kagent-api/')).toBe('/kagent-api');
     expect(() => normalizeProxyBase('https://example.invalid')).toThrow(/start with \//);
-  });
-
-  it('records Memory API candidates for 1.0 and legacy kagent clusters', () => {
-    expect(memoryApiCandidates[0]).toEqual({ group: 'api.kagent.dev', version: 'v1alpha3' });
-    expect(memoryApiCandidates.map(item => item.group)).toContain('kagent.dev');
   });
 });
 
