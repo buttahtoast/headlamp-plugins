@@ -44,6 +44,7 @@ export const RemoteMCPServer = namespacedClass(
   KAGENT_API,
   'kagent-remotemcpserver'
 );
+export const Memory = namespacedClass('Memory', 'memories', KAGENT_API, 'kagent-memory');
 export const WorkerPool = namespacedClass(
   'WorkerPool',
   'workerpools',

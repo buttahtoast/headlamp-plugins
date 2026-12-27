@@ -4,7 +4,7 @@ export const KAGENT_API = `${KAGENT_GROUP}/${KAGENT_VERSION}`;
 export const ATE_GROUP = 'ate.dev';
 export const ATE_VERSION = 'v1';
 export const ATE_API = `${ATE_GROUP}/${ATE_VERSION}`;
-export const TENANT_SYSTEM_LABEL = 'buttah.io/tenant-system';
+export const LEGACY_KAGENT_GROUP = 'kagent.dev';
 export const DEFAULT_PROXY_BASE = '/kagent-api';
 export const PLUGIN_NAME = 'kagent';
 
@@ -42,6 +42,7 @@ export type ResourceId =
   | 'modelconfigs'
   | 'egresspolicies'
   | 'remotemcpservers'
+  | 'memories'
   | 'workerpools'
   | 'sandboxconfigs';
 
@@ -52,7 +53,6 @@ export interface ResourceDescriptor {
   group: string;
   version: string;
   namespaced: boolean;
-  platformManaged: boolean;
   label: string;
   icon: string;
 }
@@ -65,7 +65,6 @@ export const resources: Record<ResourceId, ResourceDescriptor> = {
     group: KAGENT_GROUP,
     version: KAGENT_VERSION,
     namespaced: true,
-    platformManaged: false,
     label: 'Agents',
     icon: 'mdi:robot-outline',
   },
@@ -76,7 +75,6 @@ export const resources: Record<ResourceId, ResourceDescriptor> = {
     group: KAGENT_GROUP,
     version: KAGENT_VERSION,
     namespaced: true,
-    platformManaged: false,
     label: 'Agent templates',
     icon: 'mdi:file-document-outline',
   },
@@ -87,7 +85,6 @@ export const resources: Record<ResourceId, ResourceDescriptor> = {
     group: KAGENT_GROUP,
     version: KAGENT_VERSION,
     namespaced: true,
-    platformManaged: true,
     label: 'Harnesses',
     icon: 'mdi:cog-outline',
   },
@@ -98,7 +95,6 @@ export const resources: Record<ResourceId, ResourceDescriptor> = {
     group: KAGENT_GROUP,
     version: KAGENT_VERSION,
     namespaced: true,
-    platformManaged: false,
     label: 'Model configs',
     icon: 'mdi:brain',
   },
@@ -109,7 +105,6 @@ export const resources: Record<ResourceId, ResourceDescriptor> = {
     group: KAGENT_GROUP,
     version: KAGENT_VERSION,
     namespaced: true,
-    platformManaged: false,
     label: 'Egress policies',
     icon: 'mdi:shield-outline',
   },
@@ -120,9 +115,18 @@ export const resources: Record<ResourceId, ResourceDescriptor> = {
     group: KAGENT_GROUP,
     version: KAGENT_VERSION,
     namespaced: true,
-    platformManaged: false,
     label: 'Remote MCP servers',
     icon: 'mdi:lan-connect',
+  },
+  memories: {
+    id: 'memories',
+    kind: 'Memory',
+    plural: 'memories',
+    group: KAGENT_GROUP,
+    version: KAGENT_VERSION,
+    namespaced: true,
+    label: 'Memories',
+    icon: 'mdi:memory',
   },
   workerpools: {
     id: 'workerpools',
@@ -131,7 +135,6 @@ export const resources: Record<ResourceId, ResourceDescriptor> = {
     group: ATE_GROUP,
     version: ATE_VERSION,
     namespaced: true,
-    platformManaged: true,
     label: 'Worker pools',
     icon: 'mdi:server-outline',
   },
@@ -142,7 +145,6 @@ export const resources: Record<ResourceId, ResourceDescriptor> = {
     group: ATE_GROUP,
     version: ATE_VERSION,
     namespaced: false,
-    platformManaged: true,
     label: 'Sandbox configs',
     icon: 'mdi:cube-outline',
   },
@@ -177,6 +179,7 @@ export function readyLabel(item: Manifest) {
   }
   if (item.kind === 'SandboxConfig') return item.spec?.defaultVersion || '—';
   if (item.kind === 'ModelConfig') return item.spec?.model || '—';
+  if (item.kind === 'Memory') return item.spec?.provider || 'Pinecone';
   return conditionStatus(item, 'Ready');
 }
 
@@ -227,6 +230,16 @@ export function specSummary(item: Manifest): { label: string; value: string }[] 
         { label: 'Worker pool', value: spec.substrate?.workerPoolRef?.name || '—' },
         { label: 'Snapshots', value: spec.substrate?.snapshotPolicy?.location || '—' },
         { label: 'Image', value: spec.workload?.image || 'release default' },
+        {
+          label: 'Memory model',
+          value: spec.kagent?.memory?.modelConfigRef?.name || 'disabled',
+        },
+      ];
+    case 'Memory':
+      return [
+        { label: 'Provider', value: spec.provider || 'Pinecone' },
+        { label: 'Index host', value: spec.pinecone?.indexHost || '—' },
+        { label: 'Secret', value: spec.apiKeySecretRef || '—' },
       ];
     case 'ModelConfig':
       return [
@@ -304,12 +317,6 @@ export function normalizeProxyBase(value?: string) {
   return raw.replace(/\/+$/, '') || DEFAULT_PROXY_BASE;
 }
 
-export function isTenantSystemNamespace(namespace: {
-  metadata?: { labels?: Record<string, string> };
-}) {
-  return namespace.metadata?.labels?.[TENANT_SYSTEM_LABEL] === 'true';
-}
-
 /** Intersect Headlamp's namespace filter with namespaces the user can actually query. */
 export function resolveQueryNamespaces(selected: string[], accessible: string[]): string[] {
   const unique = [...new Set(accessible.filter(Boolean))].sort();
@@ -317,19 +324,23 @@ export function resolveQueryNamespaces(selected: string[], accessible: string[])
   return unique.filter(name => selected.includes(name));
 }
 
+export const memoryApiCandidates = [
+  { group: KAGENT_GROUP, version: KAGENT_VERSION },
+  { group: LEGACY_KAGENT_GROUP, version: 'v1alpha2' },
+  { group: LEGACY_KAGENT_GROUP, version: 'v1alpha1' },
+];
+
 export function chatAccess(permissions: { get?: boolean; update?: boolean }) {
   if (permissions.update) return 'chat' as const;
   if (permissions.get) return 'readonly' as const;
   return 'denied' as const;
 }
 
-export function writeControlsAllowed(
-  descriptor: ResourceDescriptor,
-  permissions: { create?: boolean; update?: boolean; delete?: boolean }
-) {
-  if (descriptor.platformManaged) {
-    return { create: false, update: false, delete: false };
-  }
+export function writeControlsAllowed(permissions: {
+  create?: boolean;
+  update?: boolean;
+  delete?: boolean;
+}) {
   return {
     create: permissions.create === true,
     update: permissions.update === true,

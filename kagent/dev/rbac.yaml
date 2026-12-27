@@ -17,14 +17,22 @@ metadata:
   namespace: team-a
 rules:
   - apiGroups: ["api.kagent.dev"]
-    resources: ["agents", "agenttemplates", "modelconfigs", "egresspolicies", "remotemcpservers"]
+    resources:
+      [
+        "agents",
+        "agenttemplates",
+        "harnesses",
+        "modelconfigs",
+        "egresspolicies",
+        "remotemcpservers",
+      ]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["api.kagent.dev"]
-    resources: ["harnesses"]
-    verbs: ["get", "list", "watch"]
+  - apiGroups: ["kagent.dev"]
+    resources: ["memories"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["ate.dev"]
     resources: ["workerpools"]
-    verbs: ["get", "list", "watch"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -47,7 +55,21 @@ metadata:
   namespace: team-a
 rules:
   - apiGroups: ["api.kagent.dev"]
-    resources: ["agents", "agenttemplates", "harnesses", "modelconfigs", "egresspolicies", "remotemcpservers"]
+    resources:
+      [
+        "agents",
+        "agenttemplates",
+        "harnesses",
+        "modelconfigs",
+        "egresspolicies",
+        "remotemcpservers",
+      ]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["kagent.dev"]
+    resources: ["memories"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["ate.dev"]
+    resources: ["workerpools"]
     verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -67,19 +89,28 @@ roleRef:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: kagent-platform-reader
+  name: kagent-namespace-reader
 rules:
-  - apiGroups: ["ate.dev"]
-    resources: ["sandboxconfigs", "workerpools"]
-    verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list"]
+  - apiGroups: ["ate.dev"]
+    resources: ["sandboxconfigs"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kagent-sandboxconfig-writer
+rules:
+  - apiGroups: ["ate.dev"]
+    resources: ["sandboxconfigs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: tenant-owner-platform-reader
+  name: tenant-owner-namespaces
 subjects:
   - kind: ServiceAccount
     name: tenant-owner
@@ -87,12 +118,12 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: kagent-platform-reader
+  name: kagent-sandboxconfig-writer
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: tenant-viewer-platform-reader
+  name: tenant-viewer-namespaces
 subjects:
   - kind: ServiceAccount
     name: tenant-viewer
@@ -100,4 +131,4 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: kagent-platform-reader
+  name: kagent-namespace-reader

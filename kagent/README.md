@@ -8,10 +8,11 @@ This directory is independent of the other plugins in the repository. It targets
 
 - Sidebar section **kagent** with overview plus list and detail pages for:
   - `Agent`, `AgentTemplate`, `Harness`, `ModelConfig`, `EgressPolicy`, `RemoteMCPServer` (`api.kagent.dev/v1alpha3`)
-  - `WorkerPool`, `SandboxConfig` (`ate.dev/v1`, read/status)
-- Spec summaries, status conditions, YAML view, and YAML edit/delete when RBAC allows.
-- Tenant / Capsule-proxy aware listing: Headlamp’s active namespace filter is respected, cluster-wide namespace `list` is not assumed, and namespaces labeled `buttah.io/tenant-system: "true"` are included when accessible.
-- Create/edit/delete controls are gated with `SelfSubjectAccessReview`. `Harness`, `WorkerPool`, and `SandboxConfig` stay read-only in the UI.
+  - `Memory` when the cluster serves a Memory CRD (see below)
+  - `WorkerPool`, `SandboxConfig` (`ate.dev/v1`)
+- Spec summaries, status conditions, YAML view, and YAML create/edit/delete when RBAC allows.
+- Namespace listing respects Headlamp’s active namespace filter and queries whatever namespaces the signed-in user can access. Cluster-wide namespace `list` is not assumed.
+- Create/edit/delete controls for every CRD are gated only with `SelfSubjectAccessReview` (`authorization.k8s.io/v1`) in the target namespace. No resource kind is hardcoded as read-only.
 - Agent chat over A2A:
   - `GET {proxy}/agents/{namespace}/{name}/.well-known/agent-card.json`
   - `POST {proxy}/agents/{namespace}/{name}` with `SendStreamingMessage`
@@ -20,6 +21,12 @@ This directory is independent of the other plugins in the repository. It targets
 - Runtime tabs using Connect-Web JSON under `{proxy}/api/`:
   - `SessionService`, `TaskStoreService`, `MemoryService`, `ScheduledRunService`, `SandboxService`, `CheckpointService`
 - Unavailable, 401, 403, and 404 runtime responses render inline instead of failing the page.
+
+## Memory CRD
+
+kagent **1.0.3 does not ship a Memory CRD**. The 0.x `Memory` resource (`memories.kagent.dev`, kind `Memory`, plural `memories`, namespaced) was replaced by `Harness.spec.kagent.memory`. Stored memories live in the kagent database and are listed on the Agent **Memory** runtime tab through `MemoryService`.
+
+This plugin still registers a **Memories** sidebar page. It discovers a served `memories` resource on `api.kagent.dev/v1alpha3` first, then falls back to legacy `kagent.dev` Memory CRDs. Create/edit/delete follow the same SelfSubjectAccessReview checks as the other CRDs.
 
 ## Same-origin `/kagent-api` proxy
 
@@ -53,7 +60,7 @@ Kubernetes API access uses the signed-in user’s Headlamp credentials.
 | Action | Requirement |
 | --- | --- |
 | List/detail CRDs | `get`/`list` on the resource |
-| Create/edit/delete tenant resources | matching verb on `api.kagent.dev` |
+| Create/edit/delete any listed CRD | matching verb on that resource in the target namespace |
 | Chat with an Agent | `update` on `agents.api.kagent.dev` in that namespace (and name) |
 | Inspect Agent + card without chat | `get` on the Agent |
 
@@ -84,7 +91,7 @@ node scripts/same-origin-proxy.mjs
 
 Install **only** this plugin into Headlamp’s plugin directory. Open `http://127.0.0.1:8080`. The mock API requires `Authorization: Bearer …`. For a kubeconfig-backed Headlamp session that does not expose a JS token, sign in with a service-account token or place a token where `getToken` / storage fallback can read it.
 
-Sample manifests live in `dev/samples.yaml`. CRDs are in `dev/crds/`. Tenant RBAC examples are in `dev/rbac.yaml`.
+Sample manifests live in `dev/samples.yaml`. CRDs are in `dev/crds/`, including the official 0.10 `memories.kagent.dev` CRD used to exercise Memory views. Tenant RBAC examples are in `dev/rbac.yaml`: `tenant-owner` can write Agents, Harnesses, WorkerPools, and Memories in `team-a`; `tenant-viewer` is read-only.
 
 ## Demo
 
