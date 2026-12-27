@@ -27,9 +27,6 @@ rules:
         "remotemcpservers",
       ]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["kagent.dev"]
-    resources: ["memories"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["ate.dev"]
     resources: ["workerpools"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -64,9 +61,6 @@ rules:
         "egresspolicies",
         "remotemcpservers",
       ]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["kagent.dev"]
-    resources: ["memories"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["ate.dev"]
     resources: ["workerpools"]

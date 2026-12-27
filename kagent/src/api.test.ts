@@ -5,7 +5,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({
 }));
 
 import { request } from '@kinvolk/headlamp-plugin/lib/ApiProxy';
-import { allowed, discoverMemoryDescriptor, listResources } from './api';
+import { allowed, listResources } from './api';
 import { resources } from './model';
 
 const requestMock = vi.mocked(request);
@@ -65,18 +65,15 @@ describe('namespace-aware listing', () => {
     expect(result.items).toHaveLength(1);
     expect(requestMock.mock.calls[1][0]).toContain('/namespaces/team-a/agents');
   });
-});
 
-describe('Memory API discovery', () => {
-  it('falls back to the legacy kagent.dev Memory CRD when v1alpha3 is absent', async () => {
-    requestMock.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }));
-    requestMock.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }));
-    requestMock.mockResolvedValueOnce({ resources: [{ name: 'memories' }] });
-    await expect(discoverMemoryDescriptor('kind')).resolves.toMatchObject({
-      kind: 'Memory',
-      plural: 'memories',
-      group: 'kagent.dev',
-      version: 'v1alpha1',
-    });
+  it('lists Substrate resources from workerpools and sandboxconfigs only', async () => {
+    requestMock.mockResolvedValueOnce({ items: [] });
+    await listResources('kind', resources.workerpools, ['team-a']);
+    expect(requestMock.mock.calls[0][0]).toContain('/apis/ate.dev/v1/workerpools');
+    expect(requestMock.mock.calls[0][0]).not.toContain('/sandboxes');
+    requestMock.mockResolvedValueOnce({ items: [] });
+    await listResources('kind', resources.sandboxconfigs, []);
+    expect(requestMock.mock.calls[1][0]).toContain('/apis/ate.dev/v1/sandboxconfigs');
+    expect(requestMock.mock.calls[1][0]).not.toContain('/sandboxes');
   });
 });

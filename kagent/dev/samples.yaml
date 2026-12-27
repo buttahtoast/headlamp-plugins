@@ -142,17 +142,6 @@ spec:
   provider: OpenAI
   model: text-embedding-3-small
 ---
-apiVersion: kagent.dev/v1alpha1
-kind: Memory
-metadata:
-  name: tenant-memory
-  namespace: team-a
-spec:
-  provider: Pinecone
-  pinecone:
-    indexHost: memory.example.com
-    topK: 5
----
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
 metadata:

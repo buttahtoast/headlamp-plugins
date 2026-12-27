@@ -4,7 +4,6 @@ export const KAGENT_API = `${KAGENT_GROUP}/${KAGENT_VERSION}`;
 export const ATE_GROUP = 'ate.dev';
 export const ATE_VERSION = 'v1';
 export const ATE_API = `${ATE_GROUP}/${ATE_VERSION}`;
-export const LEGACY_KAGENT_GROUP = 'kagent.dev';
 export const DEFAULT_PROXY_BASE = '/kagent-api';
 export const PLUGIN_NAME = 'kagent';
 
@@ -42,7 +41,6 @@ export type ResourceId =
   | 'modelconfigs'
   | 'egresspolicies'
   | 'remotemcpservers'
-  | 'memories'
   | 'workerpools'
   | 'sandboxconfigs';
 
@@ -118,16 +116,6 @@ export const resources: Record<ResourceId, ResourceDescriptor> = {
     label: 'Remote MCP servers',
     icon: 'mdi:lan-connect',
   },
-  memories: {
-    id: 'memories',
-    kind: 'Memory',
-    plural: 'memories',
-    group: KAGENT_GROUP,
-    version: KAGENT_VERSION,
-    namespaced: true,
-    label: 'Memories',
-    icon: 'mdi:memory',
-  },
   workerpools: {
     id: 'workerpools',
     kind: 'WorkerPool',
@@ -179,7 +167,6 @@ export function readyLabel(item: Manifest) {
   }
   if (item.kind === 'SandboxConfig') return item.spec?.defaultVersion || '—';
   if (item.kind === 'ModelConfig') return item.spec?.model || '—';
-  if (item.kind === 'Memory') return item.spec?.provider || 'Pinecone';
   return conditionStatus(item, 'Ready');
 }
 
@@ -234,12 +221,6 @@ export function specSummary(item: Manifest): { label: string; value: string }[] 
           label: 'Memory model',
           value: spec.kagent?.memory?.modelConfigRef?.name || 'disabled',
         },
-      ];
-    case 'Memory':
-      return [
-        { label: 'Provider', value: spec.provider || 'Pinecone' },
-        { label: 'Index host', value: spec.pinecone?.indexHost || '—' },
-        { label: 'Secret', value: spec.apiKeySecretRef || '—' },
       ];
     case 'ModelConfig':
       return [
@@ -323,12 +304,6 @@ export function resolveQueryNamespaces(selected: string[], accessible: string[])
   if (!selected.length) return unique;
   return unique.filter(name => selected.includes(name));
 }
-
-export const memoryApiCandidates = [
-  { group: KAGENT_GROUP, version: KAGENT_VERSION },
-  { group: LEGACY_KAGENT_GROUP, version: 'v1alpha2' },
-  { group: LEGACY_KAGENT_GROUP, version: 'v1alpha1' },
-];
 
 export function chatAccess(permissions: { get?: boolean; update?: boolean }) {
   if (permissions.update) return 'chat' as const;

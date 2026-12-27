@@ -1,12 +1,5 @@
 import { request } from '@kinvolk/headlamp-plugin/lib/ApiProxy';
-import {
-  errorMessage,
-  Manifest,
-  memoryApiCandidates,
-  ResourceDescriptor,
-  resourcePath,
-  resources,
-} from './model';
+import { errorMessage, Manifest, ResourceDescriptor, resourcePath, resources } from './model';
 
 const options = { timeout: 20000, autoLogoutOnAuthError: false as const };
 
@@ -50,9 +43,7 @@ export async function getObject(
   name: string,
   namespace?: string
 ) {
-  const resolved =
-    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
-  return request(resourcePath(resolved, namespace, name), {
+  return request(resourcePath(descriptor, namespace, name), {
     ...options,
     cluster,
   }) as Promise<Manifest>;
@@ -170,42 +161,22 @@ export async function discoverAccessibleNamespaces(
   };
 }
 
-export async function discoverMemoryDescriptor(cluster: string): Promise<ResourceDescriptor> {
-  for (const candidate of memoryApiCandidates) {
-    try {
-      const api = await request(`/apis/${candidate.group}/${candidate.version}`, {
-        ...options,
-        cluster,
-      });
-      if (api.resources?.some((item: { name?: string }) => item.name === 'memories')) {
-        return { ...resources.memories, group: candidate.group, version: candidate.version };
-      }
-    } catch {
-      /* try the next served version */
-    }
-  }
-  return resources.memories;
-}
-
 export async function listResources(
   cluster: string,
   descriptor: ResourceDescriptor,
   namespaces: string[],
   signal?: AbortSignal
 ): Promise<{ items: Manifest[]; errors: string[] }> {
-  const resolved =
-    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
-
-  if (!resolved.namespaced) {
+  if (!descriptor.namespaced) {
     try {
-      return { items: await listPath(cluster, resourcePath(resolved), signal), errors: [] };
+      return { items: await listPath(cluster, resourcePath(descriptor), signal), errors: [] };
     } catch (error) {
       return { items: [], errors: [errorMessage(error)] };
     }
   }
 
   try {
-    const items = await listPath(cluster, resourcePath(resolved), signal);
+    const items = await listPath(cluster, resourcePath(descriptor), signal);
     const filtered = namespaces.length
       ? items.filter(item => namespaces.includes(item.metadata.namespace || ''))
       : items;
@@ -218,7 +189,7 @@ export async function listResources(
     const errors: string[] = [];
     for (const namespace of namespaces) {
       try {
-        items.push(...(await listPath(cluster, resourcePath(resolved, namespace), signal)));
+        items.push(...(await listPath(cluster, resourcePath(descriptor, namespace), signal)));
       } catch (error) {
         errors.push(`${namespace}: ${errorMessage(error)}`);
       }
@@ -233,11 +204,9 @@ export async function saveResource(
   value: Manifest,
   existing?: Manifest
 ) {
-  const resolved =
-    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
-  const namespace = resolved.namespaced ? value.metadata.namespace : undefined;
+  const namespace = descriptor.namespaced ? value.metadata.namespace : undefined;
   if (existing) {
-    return request(resourcePath(resolved, namespace, existing.metadata.name), {
+    return request(resourcePath(descriptor, namespace, existing.metadata.name), {
       cluster,
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -251,7 +220,7 @@ export async function saveResource(
       }),
     });
   }
-  return request(resourcePath(resolved, namespace), {
+  return request(resourcePath(descriptor, namespace), {
     cluster,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -264,9 +233,7 @@ export async function deleteResource(
   descriptor: ResourceDescriptor,
   item: Manifest
 ) {
-  const resolved =
-    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
-  return request(resourcePath(resolved, item.metadata.namespace, item.metadata.name), {
+  return request(resourcePath(descriptor, item.metadata.namespace, item.metadata.name), {
     cluster,
     method: 'DELETE',
   });
@@ -278,17 +245,15 @@ export async function resourcePermissions(
   namespace?: string,
   name?: string
 ) {
-  const resolved =
-    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
   const verbs = ['get', 'list', 'create', 'update', 'patch', 'delete'] as const;
   const entries = await Promise.all(
     verbs.map(async verb => [
       verb,
       await allowed(cluster, {
-        group: resolved.group,
-        resource: resolved.plural,
+        group: descriptor.group,
+        resource: descriptor.plural,
         verb,
-        namespace: resolved.namespaced ? namespace : undefined,
+        namespace: descriptor.namespaced ? namespace : undefined,
         name,
       }),
     ])
