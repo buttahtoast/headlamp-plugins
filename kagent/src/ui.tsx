@@ -25,6 +25,7 @@ import { AgentCard, ChatTurn, fetchAgentCard, streamChat } from './a2a';
 import {
   deleteResource,
   discoverAccessibleNamespaces,
+  discoverMemoryDescriptor,
   getObject,
   listResources,
   resourcePermissions,
@@ -87,7 +88,6 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
   const history = useHistory();
   const params = useParams<{ namespace?: string; name?: string }>();
   const [namespaces, setNamespaces] = useState<string[]>([]);
-  const [tenantSystem, setTenantSystem] = useState<string[]>([]);
   const [notes, setNotes] = useState<string[]>([]);
   const [items, setItems] = useState<Manifest[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
@@ -107,7 +107,6 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
       const discovered = await discoverAccessibleNamespaces(cluster, selected);
       if (abort.signal.aborted) return;
       setNamespaces(discovered.namespaces);
-      setTenantSystem(discovered.tenantSystem);
       setNotes(discovered.notes);
       if (!descriptor) {
         const results = await Promise.all(
@@ -146,9 +145,14 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
       if (!abort.signal.aborted) setLoading(false);
     }
     void load();
-    if (descriptor && !descriptor.platformManaged) {
-      void resourcePermissions(cluster, descriptor, selected[0]).then(result => {
-        if (!abort.signal.aborted) setCanCreate(writeControlsAllowed(descriptor, result).create);
+    if (descriptor) {
+      void discoverAccessibleNamespaces(cluster, selected).then(discovered => {
+        const namespace = descriptor.namespaced
+          ? selected[0] || discovered.namespaces[0]
+          : undefined;
+        return resourcePermissions(cluster, descriptor, namespace).then(result => {
+          if (!abort.signal.aborted) setCanCreate(writeControlsAllowed(result).create);
+        });
       });
     } else {
       setCanCreate(false);
@@ -210,18 +214,13 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
           {note}
         </Alert>
       ))}
-      {tenantSystem.length > 0 && (
-        <Alert severity="info" sx={{ mb: 1 }}>
-          Tenant-system namespaces in scope: {tenantSystem.join(', ')}
-        </Alert>
-      )}
       {errors.map(error => (
         <Alert key={error} severity="warning" sx={{ mb: 1 }}>
           {error}
         </Alert>
       ))}
       {view === 'overview' ? (
-        <Overview items={items} namespaces={namespaces} />
+        <Overview items={items} namespaces={namespaces} cluster={cluster} />
       ) : (
         descriptor && (
           <ResourceTable
@@ -276,10 +275,27 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
   );
 }
 
-function Overview({ items, namespaces }: { items: Manifest[]; namespaces: string[] }) {
+function Overview({
+  items,
+  namespaces,
+  cluster,
+}: {
+  items: Manifest[];
+  namespaces: string[];
+  cluster: string;
+}) {
+  const [memoryApi, setMemoryApi] = useState(
+    `${resources.memories.group}/${resources.memories.version}`
+  );
+  useEffect(() => {
+    void discoverMemoryDescriptor(cluster).then(descriptor => {
+      setMemoryApi(`${descriptor.group}/${descriptor.version}`);
+    });
+  }, [cluster]);
   const counts = Object.values(resources).map(descriptor => ({
     descriptor,
     count: items.filter(item => item.kind === descriptor.kind).length,
+    api: descriptor.id === 'memories' ? memoryApi : `${descriptor.group}/${descriptor.version}`,
   }));
   return (
     <Stack spacing={2}>
@@ -292,16 +308,12 @@ function Overview({ items, namespaces }: { items: Manifest[]; namespaces: string
           { label: 'Resource', getter: (row: (typeof counts)[number]) => row.descriptor.label },
           {
             label: 'API',
-            getter: (row: (typeof counts)[number]) =>
-              `${row.descriptor.group}/${row.descriptor.version}`,
+            getter: (row: (typeof counts)[number]) => row.api,
           },
           { label: 'Count', getter: (row: (typeof counts)[number]) => row.count },
           {
             label: 'Access',
-            getter: (row: (typeof counts)[number]) =>
-              row.descriptor.platformManaged
-                ? 'Read-only platform resource'
-                : 'Tenant writable when RBAC allows',
+            getter: () => 'Create, edit, and delete follow Kubernetes RBAC',
           },
         ]}
         data={counts}
@@ -395,7 +407,7 @@ function DetailPage({
   const [yamlOpen, setYamlOpen] = useState(false);
   const [yamlText, setYamlText] = useState('');
   const [actionError, setActionError] = useState('');
-  const controls = writeControlsAllowed(descriptor, permissions);
+  const controls = writeControlsAllowed(permissions);
 
   useEffect(() => {
     if (!item) return;
@@ -446,9 +458,11 @@ function DetailPage({
         ].filter(Boolean),
       }}
     >
-      {descriptor.platformManaged && (
+      {descriptor.kind === 'Memory' && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          {descriptor.kind} is platform-managed. This view is read-only.
+          kagent 1.0.3 does not ship a Memory CRD. Memory is configured on Harness
+          `spec.kagent.memory`. This view lists Memory resources when the cluster serves `memories`
+          (`api.kagent.dev` or legacy `kagent.dev`).
         </Alert>
       )}
       {actionError && (

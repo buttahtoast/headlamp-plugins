@@ -1,8 +1,8 @@
 import { request } from '@kinvolk/headlamp-plugin/lib/ApiProxy';
 import {
   errorMessage,
-  isTenantSystemNamespace,
   Manifest,
+  memoryApiCandidates,
   ResourceDescriptor,
   resourcePath,
   resources,
@@ -50,7 +50,9 @@ export async function getObject(
   name: string,
   namespace?: string
 ) {
-  return request(resourcePath(descriptor, namespace, name), {
+  const resolved =
+    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
+  return request(resourcePath(resolved, namespace, name), {
     ...options,
     cluster,
   }) as Promise<Manifest>;
@@ -85,22 +87,18 @@ export async function allowed(cluster: string, check: AccessCheck) {
 
 export async function listNamespaces(cluster: string): Promise<{
   names: string[];
-  tenantSystem: string[];
   clusterWide: boolean;
   error?: string;
 }> {
   try {
     const items = await listPath(cluster, '/api/v1/namespaces');
-    const names = items.map(item => item.metadata.name).filter(Boolean);
     return {
-      names,
-      tenantSystem: items.filter(isTenantSystemNamespace).map(item => item.metadata.name),
+      names: items.map(item => item.metadata.name).filter(Boolean),
       clusterWide: true,
     };
   } catch (error) {
     return {
       names: [],
-      tenantSystem: [],
       clusterWide: false,
       error: errorMessage(error),
     };
@@ -121,7 +119,7 @@ function allowedNamespacesFromSettings(cluster: string): string[] {
 export async function discoverAccessibleNamespaces(
   cluster: string,
   selected: string[]
-): Promise<{ namespaces: string[]; tenantSystem: string[]; notes: string[] }> {
+): Promise<{ namespaces: string[]; notes: string[] }> {
   const notes: string[] = [];
   const listed = await listNamespaces(cluster);
   const settings = allowedNamespacesFromSettings(cluster);
@@ -129,31 +127,18 @@ export async function discoverAccessibleNamespaces(
 
   if (!listed.clusterWide) {
     notes.push(
-      'Cluster-wide namespace listing is unavailable. Querying Headlamp’s namespace filter, allowed namespaces, and tenant-system namespaces individually.'
+      'Cluster-wide namespace listing is unavailable. Querying Headlamp’s namespace filter and other namespaces this user can access.'
     );
-    for (const name of selected) {
+    for (const name of [...selected, ...settings]) {
       try {
-        const ns = await request(`/api/v1/namespaces/${encodeURIComponent(name)}`, {
+        await request(`/api/v1/namespaces/${encodeURIComponent(name)}`, {
           ...options,
           cluster,
         });
-        if (isTenantSystemNamespace(ns)) listed.tenantSystem.push(name);
         seed.add(name);
       } catch {
         /* namespace may be inaccessible */
       }
-    }
-    try {
-      const labeled = await listPath(
-        cluster,
-        `/api/v1/namespaces?labelSelector=${encodeURIComponent('buttah.io/tenant-system=true')}`
-      );
-      for (const item of labeled) {
-        seed.add(item.metadata.name);
-        listed.tenantSystem.push(item.metadata.name);
-      }
-    } catch {
-      /* label listing can fail independently of per-namespace get */
     }
   }
 
@@ -177,13 +162,29 @@ export async function discoverAccessibleNamespaces(
   }
 
   const namespaces = selected.length
-    ? accessible.filter(name => selected.includes(name) || listed.tenantSystem.includes(name))
+    ? accessible.filter(name => selected.includes(name))
     : accessible;
   return {
     namespaces: [...new Set(namespaces)].sort(),
-    tenantSystem: [...new Set(listed.tenantSystem)].sort(),
     notes,
   };
+}
+
+export async function discoverMemoryDescriptor(cluster: string): Promise<ResourceDescriptor> {
+  for (const candidate of memoryApiCandidates) {
+    try {
+      const api = await request(`/apis/${candidate.group}/${candidate.version}`, {
+        ...options,
+        cluster,
+      });
+      if (api.resources?.some((item: { name?: string }) => item.name === 'memories')) {
+        return { ...resources.memories, group: candidate.group, version: candidate.version };
+      }
+    } catch {
+      /* try the next served version */
+    }
+  }
+  return resources.memories;
 }
 
 export async function listResources(
@@ -192,16 +193,19 @@ export async function listResources(
   namespaces: string[],
   signal?: AbortSignal
 ): Promise<{ items: Manifest[]; errors: string[] }> {
-  if (!descriptor.namespaced) {
+  const resolved =
+    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
+
+  if (!resolved.namespaced) {
     try {
-      return { items: await listPath(cluster, resourcePath(descriptor), signal), errors: [] };
+      return { items: await listPath(cluster, resourcePath(resolved), signal), errors: [] };
     } catch (error) {
       return { items: [], errors: [errorMessage(error)] };
     }
   }
 
   try {
-    const items = await listPath(cluster, resourcePath(descriptor), signal);
+    const items = await listPath(cluster, resourcePath(resolved), signal);
     const filtered = namespaces.length
       ? items.filter(item => namespaces.includes(item.metadata.namespace || ''))
       : items;
@@ -214,7 +218,7 @@ export async function listResources(
     const errors: string[] = [];
     for (const namespace of namespaces) {
       try {
-        items.push(...(await listPath(cluster, resourcePath(descriptor, namespace), signal)));
+        items.push(...(await listPath(cluster, resourcePath(resolved, namespace), signal)));
       } catch (error) {
         errors.push(`${namespace}: ${errorMessage(error)}`);
       }
@@ -229,9 +233,11 @@ export async function saveResource(
   value: Manifest,
   existing?: Manifest
 ) {
-  const namespace = descriptor.namespaced ? value.metadata.namespace : undefined;
+  const resolved =
+    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
+  const namespace = resolved.namespaced ? value.metadata.namespace : undefined;
   if (existing) {
-    return request(resourcePath(descriptor, namespace, existing.metadata.name), {
+    return request(resourcePath(resolved, namespace, existing.metadata.name), {
       cluster,
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -245,7 +251,7 @@ export async function saveResource(
       }),
     });
   }
-  return request(resourcePath(descriptor, namespace), {
+  return request(resourcePath(resolved, namespace), {
     cluster,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -258,7 +264,9 @@ export async function deleteResource(
   descriptor: ResourceDescriptor,
   item: Manifest
 ) {
-  return request(resourcePath(descriptor, item.metadata.namespace, item.metadata.name), {
+  const resolved =
+    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
+  return request(resourcePath(resolved, item.metadata.namespace, item.metadata.name), {
     cluster,
     method: 'DELETE',
   });
@@ -270,15 +278,17 @@ export async function resourcePermissions(
   namespace?: string,
   name?: string
 ) {
+  const resolved =
+    descriptor.id === 'memories' ? await discoverMemoryDescriptor(cluster) : descriptor;
   const verbs = ['get', 'list', 'create', 'update', 'patch', 'delete'] as const;
   const entries = await Promise.all(
     verbs.map(async verb => [
       verb,
       await allowed(cluster, {
-        group: descriptor.group,
-        resource: descriptor.plural,
+        group: resolved.group,
+        resource: resolved.plural,
         verb,
-        namespace: descriptor.namespaced ? namespace : undefined,
+        namespace: resolved.namespaced ? namespace : undefined,
         name,
       }),
     ])

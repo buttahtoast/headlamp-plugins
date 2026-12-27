@@ -8,13 +8,6 @@ kind: Namespace
 metadata:
   name: team-a
 ---
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: team-a-system
-  labels:
-    buttah.io/tenant-system: "true"
----
 apiVersion: ate.dev/v1
 kind: SandboxConfig
 metadata:
@@ -110,18 +103,55 @@ spec:
   protocol: STREAMABLE_HTTP
   url: https://mcp.example.com/mcp
 ---
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: tenant-pool
+  namespace: team-a
+spec:
+  replicas: 1
+  workerImage: ghcr.io/example/ateworker-gvisor:dev
+  sandboxClasses:
+    - name: gvisor
+      configRef:
+        name: gvisor-default
+---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Harness
 metadata:
   name: tenant-harness
   namespace: team-a
 spec:
-  kagent: {}
+  kagent:
+    memory:
+      modelConfigRef:
+        name: embedding-model-config
+      ttlDays: 30
   substrate:
     workerPoolRef:
-      name: kagent-default
+      name: tenant-pool
     snapshotPolicy:
       location: s3://ate-snapshots/kagent/
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: embedding-model-config
+  namespace: team-a
+spec:
+  provider: OpenAI
+  model: text-embedding-3-small
+---
+apiVersion: kagent.dev/v1alpha1
+kind: Memory
+metadata:
+  name: tenant-memory
+  namespace: team-a
+spec:
+  provider: Pinecone
+  pinecone:
+    indexHost: memory.example.com
+    topK: 5
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
