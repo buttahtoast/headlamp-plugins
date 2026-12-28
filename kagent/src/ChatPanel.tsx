@@ -10,7 +10,12 @@ import {
   useAuiState,
   useExternalStoreRuntime,
 } from '@assistant-ui/react';
-import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
+import {
+  type CodeHeaderProps,
+  MarkdownTextPrimitive,
+  type SyntaxHighlighterProps,
+} from '@assistant-ui/react-markdown';
+import { Icon } from '@iconify/react';
 import {
   Accordion,
   AccordionDetails,
@@ -21,6 +26,7 @@ import {
   Chip,
   CircularProgress,
   Collapse,
+  IconButton,
   Stack,
   Typography,
 } from '@mui/material';
@@ -29,20 +35,25 @@ import remarkGfm from 'remark-gfm';
 import { AgentCard, fetchAgentCard, streamChat } from './a2a';
 import {
   applyChatEvents,
+  chatSessionKey,
   conversationContextId,
   ConversationTurn,
   finishConversationTurn,
   startConversationTurn,
   statusColor,
+  statusIsProminent,
   toolStatusLabel,
 } from './chat';
+import { highlightCode } from './codeHighlight';
 import { chatAccess, chatDeniedMessage, errorMessage, Manifest } from './model';
 import { currentRuntimeMode } from './settings';
 import { conversationToThreadMessages, taskStatusFromMessage } from './threadMessages';
 import { RuntimeClient } from './transport';
 
-function sessionKey(item: Manifest) {
-  return `kagent-session:${item.metadata.namespace}/${item.metadata.name}`;
+const THREAD_MAX_WIDTH = 720;
+
+function sessionKey(cluster: string, item: Manifest) {
+  return chatSessionKey(cluster, item.metadata.namespace!, item.metadata.name);
 }
 
 function appendText(message: AppendMessage) {
@@ -53,18 +64,26 @@ function appendText(message: AppendMessage) {
     .trim();
 }
 
+function shortSessionId(contextId: string) {
+  return contextId.length > 12 ? `${contextId.slice(0, 8)}…` : contextId;
+}
+
 function AgentCardHeader({
   card,
   fallbackName,
   loading,
+  contextId,
+  onNewSession,
 }: {
   card?: AgentCard;
   fallbackName: string;
   loading: boolean;
+  contextId?: string;
+  onNewSession: () => void;
 }) {
   if (loading && !card) {
     return (
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 1 }}>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 0.5 }}>
         <CircularProgress size={16} />
         <Typography variant="body2" color="text.secondary">
           Loading agent card…
@@ -74,56 +93,136 @@ function AgentCardHeader({
   }
   if (!card) return null;
   return (
-    <Accordion disableGutters elevation={0} sx={{ border: 1, borderColor: 'divider' }}>
-      <AccordionSummary expandIcon={<Typography variant="caption">Details</Typography>}>
-        <Stack spacing={0.75} sx={{ width: '100%', pr: 1 }}>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography variant="subtitle1">{card.name || fallbackName}</Typography>
-            <Chip
-              size="small"
-              variant="outlined"
-              color={card.capabilities?.streaming ? 'success' : 'default'}
-              label={card.capabilities?.streaming ? 'Streaming' : 'No streaming'}
-            />
+    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
+      <Accordion
+        disableGutters
+        elevation={0}
+        sx={{ bgcolor: 'transparent', '&:before': { display: 'none' } }}
+      >
+        <AccordionSummary expandIcon={<Typography variant="caption">Details</Typography>}>
+          <Stack spacing={0.5} sx={{ width: '100%', pr: 1 }}>
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <Typography variant="subtitle1">{card.name || fallbackName}</Typography>
+              <Chip
+                size="small"
+                variant="outlined"
+                color={card.capabilities?.streaming ? 'success' : 'default'}
+                label={card.capabilities?.streaming ? 'Streaming' : 'No streaming'}
+              />
+              {(card.skills || []).map(skill => (
+                <Chip key={skill.id || skill.name} size="small" label={skill.name || skill.id} />
+              ))}
+            </Stack>
+            <Typography variant="body2" color="text.secondary">
+              {card.description || 'No description'}
+            </Typography>
+          </Stack>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Stack spacing={0.5}>
+            <Typography variant="body2">Version: {card.version || '—'}</Typography>
+            <Typography variant="body2">
+              Input modes: {(card.defaultInputModes || []).join(', ') || '—'}
+            </Typography>
+            <Typography variant="body2">
+              Output modes: {(card.defaultOutputModes || []).join(', ') || '—'}
+            </Typography>
             {(card.skills || []).map(skill => (
-              <Chip key={skill.id || skill.name} size="small" label={skill.name || skill.id} />
+              <Typography key={skill.id || skill.name} variant="body2" color="text.secondary">
+                {skill.name || skill.id}: {skill.description || '—'}
+              </Typography>
             ))}
           </Stack>
-          <Typography variant="body2" color="text.secondary">
-            {card.description || 'No description'}
+        </AccordionDetails>
+      </Accordion>
+      {contextId && (
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          sx={{ px: 2, py: 0.5, borderTop: 1, borderColor: 'divider' }}
+        >
+          <Typography variant="caption" color="text.secondary">
+            Session {shortSessionId(contextId)}
           </Typography>
+          <Box sx={{ flex: 1 }} />
+          <Button size="small" onClick={onNewSession}>
+            Start new session
+          </Button>
         </Stack>
-      </AccordionSummary>
-      <AccordionDetails>
-        <Stack spacing={0.5}>
-          <Typography variant="body2">Version: {card.version || '—'}</Typography>
-          <Typography variant="body2">
-            Input modes: {(card.defaultInputModes || []).join(', ') || '—'}
-          </Typography>
-          <Typography variant="body2">
-            Output modes: {(card.defaultOutputModes || []).join(', ') || '—'}
-          </Typography>
-          {(card.skills || []).map(skill => (
-            <Typography key={skill.id || skill.name} variant="body2" color="text.secondary">
-              {skill.name || skill.id}: {skill.description || '—'}
-            </Typography>
-          ))}
-        </Stack>
-      </AccordionDetails>
-    </Accordion>
+      )}
+    </Box>
   );
 }
 
-function CodeHeader({ language }: { language?: string }) {
-  if (!language) return null;
+function CodeHeader({ language, code }: CodeHeaderProps) {
+  const [copied, setCopied] = useState(false);
   return (
-    <Typography
-      variant="caption"
-      color="text.secondary"
-      sx={{ display: 'block', px: 1.5, pt: 0.75 }}
+    <Box
+      className="aui-code-header-root"
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        px: 1.5,
+        py: 0.5,
+        mt: 1,
+        border: 1,
+        borderBottom: 0,
+        borderColor: 'divider',
+        borderRadius: '8px 8px 0 0',
+        bgcolor: 'action.hover',
+      }}
     >
-      {language}
-    </Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+        {language || 'text'}
+      </Typography>
+      <IconButton
+        size="small"
+        aria-label={copied ? 'Copied' : 'Copy code'}
+        onClick={async () => {
+          if (!code) return;
+          await navigator.clipboard.writeText(code);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1500);
+        }}
+      >
+        <Icon icon={copied ? 'mdi:check' : 'mdi:content-copy'} width={16} height={16} />
+      </IconButton>
+    </Box>
+  );
+}
+
+function SyntaxHighlighter({ language, code, components }: SyntaxHighlighterProps) {
+  const tokens = highlightCode(code, language);
+  const Pre = components.Pre;
+  const Code = components.Code;
+  return (
+    <Pre>
+      <Code>
+        {tokens.map((token, index) => (
+          <Box
+            key={`${token.kind}-${index}`}
+            component="span"
+            sx={{
+              color:
+                token.kind === 'comment'
+                  ? 'text.secondary'
+                  : token.kind === 'string'
+                  ? 'success.main'
+                  : token.kind === 'keyword' || token.kind === 'command'
+                  ? 'info.main'
+                  : token.kind === 'number'
+                  ? 'warning.main'
+                  : 'text.primary',
+              fontStyle: token.kind === 'comment' ? 'italic' : 'normal',
+            }}
+          >
+            {token.text}
+          </Box>
+        ))}
+      </Code>
+    </Pre>
   );
 }
 
@@ -137,7 +236,7 @@ function MarkdownText() {
           mb: 0.5,
           fontSize: '0.95rem',
         },
-        '& p': { m: 0, mb: 0.75, fontSize: '0.875rem' },
+        '& p': { m: 0, mb: 0.75, fontSize: '0.875rem', lineHeight: 1.55 },
         '& ul, & ol': { my: 0.5, pl: 3 },
         '& li': { fontSize: '0.875rem' },
         '& a': { color: 'primary.main' },
@@ -150,61 +249,76 @@ function MarkdownText() {
         },
         '& pre': {
           m: 0,
-          my: 1,
+          mb: 1,
           p: 1.5,
           overflow: 'auto',
           bgcolor: 'action.hover',
           border: 1,
           borderColor: 'divider',
-          borderRadius: 1,
+          borderRadius: '0 0 8px 8px',
         },
         '& pre code': { bgcolor: 'transparent', p: 0 },
-        '& .aui-code-header-root': {
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          px: 1.5,
-          pt: 0.75,
-          color: 'text.secondary',
-          fontSize: 12,
-        },
       }}
     >
       <MarkdownTextPrimitive
         remarkPlugins={[remarkGfm]}
         smooth={false}
-        components={{ CodeHeader }}
+        components={{ CodeHeader, SyntaxHighlighter }}
       />
     </Box>
   );
 }
 
-function ToolCallCard({ toolName, args, result, status }: ToolCallMessagePartProps) {
+function ToolCallRow({ toolName, args, result, status }: ToolCallMessagePartProps) {
   const [open, setOpen] = useState(false);
   const running = status?.type === 'running' || result === undefined;
   const label = toolStatusLabel(running ? 'running' : 'completed');
   return (
-    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 1, py: 0.5, mb: 1 }}>
-      <Stack direction="row" spacing={1} alignItems="center">
-        <Typography variant="body2" sx={{ fontFamily: 'monospace', flex: 1 }}>
+    <Box sx={{ my: 0.75 }}>
+      <Box
+        component="button"
+        type="button"
+        aria-expanded={open}
+        aria-label={open ? `Hide ${toolName} details` : `Show ${toolName} details`}
+        onClick={() => setOpen(value => !value)}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1,
+          width: '100%',
+          p: 0,
+          border: 0,
+          bgcolor: 'transparent',
+          color: 'text.secondary',
+          cursor: 'pointer',
+          textAlign: 'left',
+        }}
+      >
+        <Icon
+          icon={running ? 'mdi:loading' : 'mdi:wrench-outline'}
+          width={16}
+          height={16}
+          aria-hidden
+        />
+        <Typography variant="body2" sx={{ fontFamily: 'monospace', color: 'text.primary' }}>
           {toolName}
         </Typography>
-        <Chip
-          size="small"
-          variant="outlined"
-          color={label === 'Completed' ? 'success' : 'default'}
-          label={label}
-        />
-        <Button size="small" onClick={() => setOpen(value => !value)}>
-          {open ? 'Hide' : 'Details'}
-        </Button>
-      </Stack>
+        <Typography
+          variant="caption"
+          color={label === 'Completed' ? 'text.secondary' : 'info.main'}
+        >
+          {label}
+        </Typography>
+        <Box sx={{ flex: 1 }} />
+        <Icon icon={open ? 'mdi:chevron-up' : 'mdi:chevron-down'} width={18} height={18} />
+      </Box>
       <Collapse in={open}>
         <Box
           component="pre"
           sx={{
             m: 0,
-            mt: 1,
+            mt: 0.75,
+            ml: 3,
             p: 1,
             bgcolor: 'action.hover',
             borderRadius: 1,
@@ -222,11 +336,17 @@ function ToolCallCard({ toolName, args, result, status }: ToolCallMessagePartPro
 function UserMessage() {
   return (
     <MessagePrimitive.Root>
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1.5 }}>
-        <Box sx={{ maxWidth: 640, px: 1.5, py: 1, borderRadius: 1, bgcolor: 'action.selected' }}>
-          <Typography variant="caption" color="text.secondary">
-            You
-          </Typography>
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
+        <Box
+          sx={{
+            maxWidth: '80%',
+            px: 1.75,
+            py: 1,
+            borderRadius: 2,
+            bgcolor: 'action.selected',
+            color: 'text.primary',
+          }}
+        >
           <MessagePrimitive.Parts />
         </Box>
       </Box>
@@ -234,36 +354,35 @@ function UserMessage() {
   );
 }
 
-function AssistantMessage() {
+function TurnStatus() {
   const status = useAuiState(state => taskStatusFromMessage(state.message));
+  const running = useAuiState(state => state.message.status?.type === 'running');
+  if (!status && !running) return null;
+  if (!statusIsProminent(status) && !running) {
+    return (
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+        {status}
+      </Typography>
+    );
+  }
+  return (
+    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 0.75 }}>
+      {running && <CircularProgress size={12} />}
+      {status && <Chip size="small" color={statusColor(status)} label={status} />}
+    </Stack>
+  );
+}
+
+function AssistantMessage() {
   const error = useAuiState(state => state.message.metadata?.custom?.error);
   return (
     <MessagePrimitive.Root>
-      <Box
-        sx={{
-          maxWidth: 760,
-          px: 1.5,
-          py: 1,
-          mb: 1.5,
-          borderRadius: 1,
-          border: 1,
-          borderColor: 'divider',
-          bgcolor: 'background.paper',
-        }}
-      >
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.75 }}>
-          <Typography variant="caption" color="text.secondary">
-            Agent
-          </Typography>
-          {status && <Chip size="small" color={statusColor(status)} label={status} />}
-          <AuiIf condition={state => state.message.status?.type === 'running'}>
-            <CircularProgress size={12} />
-          </AuiIf>
-        </Stack>
+      <Box sx={{ mb: 2.5 }}>
+        <TurnStatus />
         <MessagePrimitive.Parts
           components={{
             Text: MarkdownText,
-            tools: { Fallback: ToolCallCard },
+            tools: { Fallback: ToolCallRow },
           }}
         />
         <AuiIf
@@ -287,84 +406,176 @@ function AssistantMessage() {
   );
 }
 
-function AgentThread({ gated }: { gated: boolean }) {
+function EmptyState({
+  gated,
+  skills,
+}: {
+  gated: boolean;
+  skills: { id?: string; name?: string; description?: string }[];
+}) {
   return (
-    <ThreadPrimitive.Root>
+    <Stack
+      spacing={1.5}
+      alignItems="center"
+      justifyContent="center"
+      sx={{ minHeight: 220, px: 2, textAlign: 'center' }}
+    >
+      <Typography variant="h6">Start a conversation</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 420 }}>
+        {gated
+          ? 'You can inspect this agent card. Sending messages requires chat permission.'
+          : 'Send a message to start a conversation with this agent.'}
+      </Typography>
+      {!gated && skills.length > 0 && (
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap justifyContent="center">
+          {skills.map(skill => {
+            const prompt = skill.name || skill.id || '';
+            if (!prompt) return null;
+            return (
+              <ThreadPrimitive.Suggestion key={skill.id || prompt} prompt={prompt} send asChild>
+                <Button size="small" variant="outlined">
+                  {prompt}
+                </Button>
+              </ThreadPrimitive.Suggestion>
+            );
+          })}
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
+function Composer({ gated }: { gated: boolean }) {
+  return (
+    <ComposerPrimitive.Root>
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          gap: 1,
+          px: 1.25,
+          py: 0.75,
+          border: 1,
+          borderColor: 'divider',
+          borderRadius: 3,
+          bgcolor: 'background.paper',
+        }}
+      >
+        <Box
+          sx={{
+            flex: 1,
+            '& textarea': {
+              width: '100%',
+              minHeight: 40,
+              maxHeight: 144,
+              resize: 'none',
+              boxSizing: 'border-box',
+              px: 0.5,
+              py: 0.75,
+              border: 0,
+              outline: 'none',
+              bgcolor: 'transparent',
+              color: 'text.primary',
+              font: 'inherit',
+            },
+          }}
+        >
+          <ComposerPrimitive.Input placeholder="Message the agent" rows={1} disabled={gated} />
+        </Box>
+        <AuiIf condition={state => state.thread.isRunning}>
+          <ComposerPrimitive.Cancel asChild>
+            <IconButton aria-label="Stop" color="primary" size="small">
+              <Icon icon="mdi:stop" width={18} height={18} />
+            </IconButton>
+          </ComposerPrimitive.Cancel>
+        </AuiIf>
+        <AuiIf condition={state => !state.thread.isRunning}>
+          <ComposerPrimitive.Send asChild>
+            <IconButton aria-label="Send" color="primary" size="small">
+              <Icon icon="mdi:arrow-up" width={18} height={18} />
+            </IconButton>
+          </ComposerPrimitive.Send>
+        </AuiIf>
+      </Box>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ display: 'block', mt: 0.5, px: 0.5 }}
+      >
+        {gated
+          ? 'Chat is unavailable for this account.'
+          : 'Enter to send, Shift+Enter for a newline'}
+      </Typography>
+    </ComposerPrimitive.Root>
+  );
+}
+
+function AgentThread({
+  gated,
+  skills,
+}: {
+  gated: boolean;
+  skills: { id?: string; name?: string; description?: string }[];
+}) {
+  const empty = useAuiState(state => state.thread.isEmpty);
+  return (
+    <ThreadPrimitive.Root style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <Box
         sx={{
           display: 'flex',
           flexDirection: 'column',
-          minHeight: 320,
-          maxHeight: 'calc(100vh - 340px)',
-          border: 1,
-          borderColor: 'divider',
-          borderRadius: 1,
+          flex: 1,
+          minHeight: 0,
           bgcolor: 'background.default',
+          '& .kagent-chat-footer': {
+            bgcolor: 'background.default',
+          },
         }}
       >
         <ThreadPrimitive.Viewport
-          style={{ flex: 1, overflowY: 'auto', padding: 12, minHeight: 240 }}
+          style={{
+            flex: 1,
+            overflowY: 'auto',
+            minHeight: 0,
+          }}
         >
-          <AuiIf condition={state => state.thread.isEmpty}>
-            <Typography variant="body2" color="text.secondary">
-              {gated
-                ? 'You can inspect this agent card. Sending messages requires chat permission.'
-                : 'Send a message to start a conversation with this agent.'}
-            </Typography>
-          </AuiIf>
-          <ThreadPrimitive.Messages>
-            {({ message }) => (message.role === 'user' ? <UserMessage /> : <AssistantMessage />)}
-          </ThreadPrimitive.Messages>
+          <Box
+            sx={{
+              mx: 'auto',
+              width: '100%',
+              maxWidth: THREAD_MAX_WIDTH,
+              minHeight: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              px: 2,
+              pt: 2,
+              justifyContent: empty ? 'center' : 'flex-start',
+            }}
+          >
+            <AuiIf condition={state => state.thread.isEmpty}>
+              <EmptyState gated={gated} skills={skills} />
+            </AuiIf>
+            <Box sx={{ pb: 2 }}>
+              <ThreadPrimitive.Messages>
+                {({ message }) =>
+                  message.role === 'user' ? <UserMessage /> : <AssistantMessage />
+                }
+              </ThreadPrimitive.Messages>
+            </Box>
+            <ThreadPrimitive.ViewportFooter
+              className="kagent-chat-footer"
+              style={{
+                position: 'sticky',
+                bottom: 0,
+                marginTop: 'auto',
+                paddingTop: 12,
+                paddingBottom: 12,
+              }}
+            >
+              <Composer gated={gated} />
+            </ThreadPrimitive.ViewportFooter>
+          </Box>
         </ThreadPrimitive.Viewport>
-        <Box sx={{ p: 1.5, borderTop: 1, borderColor: 'divider' }}>
-          <ComposerPrimitive.Root>
-            <Stack spacing={0.5}>
-              <Stack direction="row" spacing={1} alignItems="flex-end">
-                <Box
-                  sx={{
-                    flex: 1,
-                    '& textarea': {
-                      width: '100%',
-                      minHeight: 56,
-                      maxHeight: 144,
-                      resize: 'none',
-                      boxSizing: 'border-box',
-                      px: 1.5,
-                      py: 1,
-                      border: 1,
-                      borderColor: 'divider',
-                      borderRadius: 1,
-                      bgcolor: 'background.paper',
-                      color: 'text.primary',
-                      font: 'inherit',
-                    },
-                  }}
-                >
-                  <ComposerPrimitive.Input
-                    placeholder="Message the agent"
-                    rows={2}
-                    disabled={gated}
-                  />
-                </Box>
-                <AuiIf condition={state => state.thread.isRunning}>
-                  <ComposerPrimitive.Cancel asChild>
-                    <Button variant="outlined">Stop</Button>
-                  </ComposerPrimitive.Cancel>
-                </AuiIf>
-                <AuiIf condition={state => !state.thread.isRunning}>
-                  <ComposerPrimitive.Send asChild>
-                    <Button variant="contained">Send</Button>
-                  </ComposerPrimitive.Send>
-                </AuiIf>
-              </Stack>
-              <Typography variant="caption" color="text.secondary">
-                {gated
-                  ? 'Chat is unavailable for this account.'
-                  : 'Enter to send, Shift+Enter for a newline'}
-              </Typography>
-            </Stack>
-          </ComposerPrimitive.Root>
-        </Box>
       </Box>
     </ThreadPrimitive.Root>
   );
@@ -388,7 +599,7 @@ export function AgentChat({
   const [conversation, setConversation] = useState<ConversationTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const [contextId, setContextId] = useState<string | undefined>(
-    () => sessionStorage.getItem(sessionKey(item)) || undefined
+    () => sessionStorage.getItem(sessionKey(client.cluster, item)) || undefined
   );
   const abortRef = useRef<AbortController>();
   const contextRef = useRef(contextId);
@@ -415,7 +626,12 @@ export function AgentChat({
   function rememberContext(next?: string) {
     if (!next) return;
     setContextId(next);
-    sessionStorage.setItem(sessionKey(item), next);
+    sessionStorage.setItem(sessionKey(client.cluster, item), next);
+  }
+
+  function startNewSession() {
+    sessionStorage.removeItem(sessionKey(client.cluster, item));
+    setContextId(undefined);
   }
 
   async function send(text: string) {
@@ -469,7 +685,11 @@ export function AgentChat({
   });
 
   return (
-    <Stack spacing={1.5} sx={{ minHeight: 520 }} className="kagent-chat">
+    <Stack
+      spacing={1.25}
+      className="kagent-chat"
+      sx={{ height: 'calc(100vh - 220px)', minHeight: 560 }}
+    >
       {gated && (
         <Alert severity="warning">
           {chatDeniedMessage(item.metadata.namespace, mode)}
@@ -477,28 +697,18 @@ export function AgentChat({
         </Alert>
       )}
       {cardError && <Alert severity="warning">{cardError}</Alert>}
-      <AgentCardHeader card={card} fallbackName={item.metadata.name} loading={cardLoading} />
-      {contextId && (
-        <Alert
-          severity="info"
-          action={
-            <Button
-              size="small"
-              onClick={() => {
-                sessionStorage.removeItem(sessionKey(item));
-                setContextId(undefined);
-              }}
-            >
-              Start new session
-            </Button>
-          }
-        >
-          Resuming session {contextId}
-        </Alert>
-      )}
-      <AssistantRuntimeProvider runtime={runtime}>
-        <AgentThread gated={gated} />
-      </AssistantRuntimeProvider>
+      <AgentCardHeader
+        card={card}
+        fallbackName={item.metadata.name}
+        loading={cardLoading}
+        contextId={contextId}
+        onNewSession={startNewSession}
+      />
+      <Box sx={{ flex: 1, minHeight: 0 }}>
+        <AssistantRuntimeProvider runtime={runtime}>
+          <AgentThread gated={gated} skills={card?.skills || []} />
+        </AssistantRuntimeProvider>
+      </Box>
     </Stack>
   );
 }
