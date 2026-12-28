@@ -15,7 +15,6 @@ import {
   Tab,
   Tabs,
   TextField,
-  Typography,
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
@@ -234,7 +233,7 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
         </Alert>
       ))}
       {view === 'overview' ? (
-        <Overview items={items} namespaces={namespaces} />
+        <Overview items={items} />
       ) : (
         descriptor && (
           <ResourceTable
@@ -289,34 +288,28 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
   );
 }
 
-function Overview({ items, namespaces }: { items: Manifest[]; namespaces: string[] }) {
+function Overview({ items }: { items: Manifest[] }) {
   const counts = Object.values(resources).map(descriptor => ({
     descriptor,
     count: items.filter(item => item.kind === descriptor.kind).length,
   }));
   return (
-    <Stack spacing={2}>
-      <Typography variant="body2" color="text.secondary">
-        Namespaces queried:{' '}
-        {namespaces.length ? namespaces.join(', ') : 'cluster-wide lists where permitted'}.
-      </Typography>
-      <SimpleTable
-        columns={[
-          { label: 'Resource', getter: (row: (typeof counts)[number]) => row.descriptor.label },
-          {
-            label: 'API',
-            getter: (row: (typeof counts)[number]) =>
-              `${row.descriptor.group}/${row.descriptor.version}`,
-          },
-          { label: 'Count', getter: (row: (typeof counts)[number]) => row.count },
-          {
-            label: 'Access',
-            getter: () => 'Create, edit, and delete follow Kubernetes RBAC',
-          },
-        ]}
-        data={counts}
-      />
-    </Stack>
+    <SimpleTable
+      columns={[
+        { label: 'Resource', getter: (row: (typeof counts)[number]) => row.descriptor.label },
+        {
+          label: 'API',
+          getter: (row: (typeof counts)[number]) =>
+            `${row.descriptor.group}/${row.descriptor.version}`,
+        },
+        { label: 'Count', getter: (row: (typeof counts)[number]) => row.count },
+        {
+          label: 'Access',
+          getter: () => 'Create, edit, and delete follow Kubernetes RBAC',
+        },
+      ]}
+      data={counts}
+    />
   );
 }
 
