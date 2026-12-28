@@ -94,6 +94,14 @@ export function statusColor(
   return 'default';
 }
 
+export function statusIsProminent(status?: TaskStatusLabel) {
+  return Boolean(status && status !== 'Completed');
+}
+
+export function chatSessionKey(cluster: string, namespace: string, name: string) {
+  return `kagent-session:${cluster}:${namespace}/${name}`;
+}
+
 export function toolStatusLabel(status?: string): string {
   if (!status) return 'Running';
   const key = status.trim().toLowerCase();

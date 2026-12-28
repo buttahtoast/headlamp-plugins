@@ -18,7 +18,7 @@ This directory is independent of the other plugins in the repository. It targets
   - `POST /clusters/{cluster}/apis/subresources.kagent.dev/v1alpha3/namespaces/{ns}/agents/{name}/chat` with `SendStreamingMessage`
   - `fetch()` + `ReadableStream` SSE parsing so `Authorization: Bearer` can be sent
   - Cancel in-flight streams with `AbortController`
-  - Chat uses assistant-ui primitives for the thread, streaming composer, Markdown, and tool calls, driven by the existing A2A client
+  - Chat uses assistant-ui primitives for the thread, streaming composer, Markdown, and tool calls, driven by the existing A2A client. The layout follows assistant-ui's default Thread: a centered column, user bubbles, unboxed agent replies, and a rounded composer.
 - Runtime tabs using Connect JSON on the same agent path:
   - `POST .../sessions?method=<MethodName>` → `kagent.api.v1.SessionService`
   - `POST .../tasks?method=<MethodName>` → `kagent.runtime.v1.TaskStoreService`

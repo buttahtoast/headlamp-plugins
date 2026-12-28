@@ -30,6 +30,7 @@ import {
   resourcePermissions,
   saveResource,
 } from './api';
+import { chatSessionKey } from './chat';
 import { AgentChat } from './ChatPanel';
 import { connectCall, services } from './connect';
 import {
@@ -705,9 +706,9 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
   ]);
 
   useEffect(() => {
-    const stored = sessionStorage.getItem(`kagent-session:${agent.namespace}/${agent.name}`);
+    const stored = sessionStorage.getItem(chatSessionKey(cluster, agent.namespace!, agent.name));
     if (stored) setSessionId(stored);
-  }, [agent]);
+  }, [agent, cluster]);
 
   return (
     <Stack spacing={2}>
@@ -726,7 +727,7 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
                   size="small"
                   onClick={() => {
                     sessionStorage.setItem(
-                      `kagent-session:${agent.namespace}/${agent.name}`,
+                      chatSessionKey(cluster, agent.namespace!, agent.name),
                       row.id
                     );
                     setSessionId(row.id);

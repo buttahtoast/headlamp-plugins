@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyChatEvents,
+  chatSessionKey,
   conversationContextId,
   finishConversationTurn,
   interpretA2APayload,
   mapTaskStatus,
   startConversationTurn,
+  statusIsProminent,
   toolStatusLabel,
 } from './chat';
 import { conversationToThreadMessages } from './threadMessages';
@@ -21,6 +23,13 @@ describe('task status mapping', () => {
     expect(mapTaskStatus('TASK_STATE_INPUT_REQUIRED')).toBe('Input required');
     expect(toolStatusLabel('running')).toBe('Running');
     expect(toolStatusLabel('completed')).toBe('Completed');
+    expect(statusIsProminent('Completed')).toBe(false);
+    expect(statusIsProminent('Working')).toBe(true);
+    expect(statusIsProminent('Failed')).toBe(true);
+    expect(statusIsProminent('Canceled')).toBe(true);
+    expect(chatSessionKey('kind-kagent', 'kagent', 'assistant')).toBe(
+      'kagent-session:kind-kagent:kagent/assistant'
+    );
   });
 });
 
