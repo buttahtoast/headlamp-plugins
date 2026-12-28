@@ -3,3 +3,7 @@ kagent Headlamp plugin
 This plugin talks to kagent 1.0 custom resources (api.kagent.dev/v1alpha3) and
 Agent Substrate resources (ate.dev/v1). It uses Headlamp plugin APIs and does
 not bundle kagent or Substrate source.
+
+The Agent Chat tab uses assistant-ui (@assistant-ui/react and
+@assistant-ui/react-markdown), which is MIT licensed. Assistant Cloud is not
+configured, and the plugin does not send telemetry.

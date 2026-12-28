@@ -8,7 +8,7 @@ import {
   startConversationTurn,
   toolStatusLabel,
 } from './chat';
-import { markdownContainsRawHtml } from './markdown';
+import { conversationToThreadMessages } from './threadMessages';
 
 describe('task status mapping', () => {
   it('maps kagent A2A enums to human-readable labels', () => {
@@ -196,9 +196,42 @@ describe('conversation turn grouping', () => {
   });
 });
 
-describe('markdown safety', () => {
-  it('detects raw HTML so the renderer can keep it as text', () => {
-    expect(markdownContainsRawHtml('Hello <script>alert(1)</script>')).toBe(true);
-    expect(markdownContainsRawHtml('Use `kubectl get pods`')).toBe(false);
+describe('assistant-ui thread conversion', () => {
+  it('maps a conversation turn to user and assistant messages with tool parts', () => {
+    let conversation = [startConversationTurn('Summarize this agent')];
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({
+        result: { toolCall: { id: 'lookup', name: 'lookup', status: 'running' } },
+      })
+    );
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({
+        result: {
+          artifactUpdate: {
+            artifact: { artifactId: 'reply', parts: [{ text: 'Hello **world**' }] },
+          },
+        },
+      })
+    );
+    conversation = finishConversationTurn(conversation);
+    const messages = conversationToThreadMessages(conversation);
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toEqual(
+      expect.objectContaining({
+        role: 'user',
+        content: [{ type: 'text', text: 'Summarize this agent' }],
+      })
+    );
+    expect(messages[1].role).toBe('assistant');
+    expect(messages[1].status).toEqual({ type: 'complete', reason: 'stop' });
+    expect(messages[1].content).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'tool-call', toolName: 'lookup' }),
+        expect.objectContaining({ type: 'text', text: 'Hello **world**' }),
+      ])
+    );
+    expect(messages[1].metadata?.custom?.taskStatus).toBe('Completed');
   });
 });
