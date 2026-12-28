@@ -37,6 +37,10 @@
     "@kinvolk/headlamp-plugin": "0.14.0"
   },
   "dependencies": {
+    "@assistant-ui/react": "^0.16.0",
+    "@assistant-ui/react-markdown": "^0.14.31",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "yaml": "^2.5.0"
   },
   "overrides": {
