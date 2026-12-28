@@ -122,7 +122,10 @@ export function runtimeCallUrl(client: RuntimeClient, service: string, method: s
 }
 
 export function discoveryUrl(cluster: string, appUrl?: string) {
-  return `${clusterProxyPrefix(cluster, appUrl)}/apis/${SUBRESOURCES_GROUP}/${SUBRESOURCES_VERSION}`;
+  return `${clusterProxyPrefix(
+    cluster,
+    appUrl
+  )}/apis/${SUBRESOURCES_GROUP}/${SUBRESOURCES_VERSION}`;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
