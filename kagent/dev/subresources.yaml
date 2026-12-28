@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: kagent-subresources
+  namespace: kagent
+spec:
+  selector:
+    app: kagent-subresources
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kagent-subresources
+  namespace: kagent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kagent-subresources
+  template:
+    metadata:
+      labels:
+        app: kagent-subresources
+    spec:
+      containers:
+        - name: api
+          image: node:22-alpine
+          command: ["node", "/app/mock-subresources-api.mjs"]
+          ports:
+            - containerPort: 8443
+          volumeMounts:
+            - name: app
+              mountPath: /app
+            - name: tls
+              mountPath: /tls
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+          env:
+            - name: PORT
+              value: "8443"
+            - name: TLS_KEY
+              value: /tls/tls.key
+            - name: TLS_CERT
+              value: /tls/tls.crt
+      volumes:
+        - name: app
+          configMap:
+            name: kagent-subresources
+        - name: tls
+          secret:
+            secretName: kagent-subresources-tls
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha3.subresources.kagent.dev
+spec:
+  group: subresources.kagent.dev
+  version: v1alpha3
+  groupPriorityMinimum: 1000
+  versionPriority: 100
+  insecureSkipTLSVerify: true
+  service:
+    name: kagent-subresources
+    namespace: kagent
+    port: 443

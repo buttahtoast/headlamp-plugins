@@ -1,5 +1,6 @@
 import { runtimeErrorMessage, RuntimeHttpError } from './a2a';
-import { authorizationHeaders } from './token';
+import { RuntimeMode } from './model';
+import { runtimeCallUrl, RuntimeClient, runtimeHeaders, scopedRuntimeBody } from './transport';
 
 export interface ConnectCall {
   service: string;
@@ -12,35 +13,46 @@ export function connectUrl(base: string, service: string, method: string) {
 }
 
 export async function connectCall<T>(
-  base: string,
+  client: RuntimeClient | string,
   token: string | undefined,
   call: ConnectCall,
   signal?: AbortSignal
 ): Promise<T> {
-  const headers: Record<string, string> = {
+  const runtime: RuntimeClient =
+    typeof client === 'string'
+      ? {
+          mode: 'proxy',
+          cluster: '',
+          namespace: '',
+          name: '',
+          proxyBase: client,
+          token,
+        }
+      : { ...client, token: client.token ?? token };
+  const headers = runtimeHeaders(runtime.token, {
     'Content-Type': 'application/json',
     Accept: 'application/json',
-    'Connect-Protocol-Version': '1',
-    ...authorizationHeaders(token),
-  };
+    ...(runtime.mode === 'proxy' ? { 'Connect-Protocol-Version': '1' } : {}),
+  });
   let response: Response;
   try {
-    response = await fetch(connectUrl(base, call.service, call.method), {
+    response = await fetch(runtimeCallUrl(runtime, call.service, call.method), {
       method: 'POST',
       headers,
       credentials: 'include',
-      body: JSON.stringify(call.body || {}),
+      body: JSON.stringify(scopedRuntimeBody(runtime, call.body)),
       signal,
     });
   } catch (error) {
     if ((error as { name?: string }).name === 'AbortError') throw error;
-    throw new Error(
-      'The kagent runtime API could not be reached. Confirm the same-origin /kagent-api proxy.'
-    );
+    throw new Error(unreachableMessage(runtime.mode));
   }
   const text = await response.text();
   if (!response.ok) {
-    throw new RuntimeHttpError(response.status, runtimeErrorMessage(response.status, text));
+    throw new RuntimeHttpError(
+      response.status,
+      runtimeErrorMessage(response.status, text, runtime.mode)
+    );
   }
   if (!text) return {} as T;
   try {
@@ -48,6 +60,13 @@ export async function connectCall<T>(
   } catch {
     throw new Error('The kagent runtime API returned invalid JSON.');
   }
+}
+
+function unreachableMessage(mode: RuntimeMode) {
+  if (mode === 'proxy') {
+    return 'The kagent runtime API could not be reached. Confirm the same-origin reverse proxy path in Settings → Plugins → kagent.';
+  }
+  return 'The kagent runtime API could not be reached through the Headlamp cluster proxy. Confirm the subresources.kagent.dev/v1alpha3 APIService is installed.';
 }
 
 export const services = {

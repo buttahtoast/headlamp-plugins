@@ -1,7 +1,7 @@
 {
   "name": "kagent",
   "version": "0.1.0",
-  "description": "Inspect kagent 1.0 agents, chat over A2A, and browse runtime state in Headlamp.",
+  "description": "Inspect kagent 1.0 agents, chat over A2A, and browse runtime state in Headlamp through the subresources aggregated API.",
   "license": "Apache-2.0",
   "engines": {
     "node": ">=22",

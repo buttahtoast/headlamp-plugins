@@ -36,6 +36,22 @@ describe('SelfSubjectAccessReview', () => {
     expect(requestMock.mock.calls[0][1].body).toContain('"name":"assistant"');
   });
 
+  it('checks create on agents/chat for subresources chat authorization', async () => {
+    requestMock.mockResolvedValueOnce({ status: { allowed: false } });
+    await expect(
+      allowed('kind', {
+        group: 'subresources.kagent.dev',
+        resource: 'agents/chat',
+        verb: 'create',
+        namespace: 'team-a',
+        name: 'tenant-assistant',
+      })
+    ).resolves.toBe(false);
+    expect(requestMock.mock.calls[0][1].body).toContain('"resource":"agents/chat"');
+    expect(requestMock.mock.calls[0][1].body).toContain('"group":"subresources.kagent.dev"');
+    expect(requestMock.mock.calls[0][1].body).toContain('"verb":"create"');
+  });
+
   it('treats SSAR failures as denied', async () => {
     requestMock.mockRejectedValueOnce(new Error('forbidden'));
     await expect(

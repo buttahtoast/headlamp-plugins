@@ -1,5 +1,11 @@
+import { RuntimeMode } from './model';
 import { readSseStream, SseEvent } from './sse';
-import { authorizationHeaders } from './token';
+import {
+  agentCardUrl as runtimeCardUrl,
+  agentChatUrl,
+  RuntimeClient,
+  runtimeHeaders,
+} from './transport';
 
 export const A2A_VERSION = '1.0';
 
@@ -34,22 +40,40 @@ export class RuntimeHttpError extends Error {
 }
 
 export function agentCardUrl(base: string, namespace: string, name: string) {
-  return `${base}/agents/${encodeURIComponent(namespace)}/${encodeURIComponent(
-    name
-  )}/.well-known/agent-card.json`;
+  return runtimeCardUrl({
+    mode: 'proxy',
+    cluster: '',
+    namespace,
+    name,
+    proxyBase: base,
+  });
 }
 
 export function agentRpcUrl(base: string, namespace: string, name: string) {
-  return `${base}/agents/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`;
+  return agentChatUrl({
+    mode: 'proxy',
+    cluster: '',
+    namespace,
+    name,
+    proxyBase: base,
+  });
 }
 
-export function runtimeErrorMessage(status: number, body: string) {
+export function runtimeErrorMessage(
+  status: number,
+  body: string,
+  mode: RuntimeMode = 'subresources'
+) {
   if (status === 401) return 'The kagent API rejected the Headlamp credentials (401).';
   if (status === 403) return 'The kagent API denied this request (403).';
-  if (status === 404)
-    return 'The kagent API was not found (404). The same-origin /kagent-api proxy may not be deployed on this cluster.';
+  if (status === 404) {
+    if (mode === 'proxy') {
+      return 'The kagent API was not found (404). The same-origin reverse proxy may not be deployed on this Headlamp host.';
+    }
+    return 'The kagent API was not found (404). The subresources.kagent.dev/v1alpha3 APIService may not be installed in this cluster.';
+  }
   if (status === 502 || status === 503 || status === 504)
-    return `The kagent API proxy is unavailable (${status}).`;
+    return `The kagent API is unavailable (${status}).`;
   return body || `The kagent API returned HTTP ${status}.`;
 }
 
@@ -59,7 +83,7 @@ async function kagentFetch(
   init: RequestInit
 ): Promise<Response> {
   const headers = new Headers(init.headers);
-  for (const [key, value] of Object.entries(authorizationHeaders(token))) headers.set(key, value);
+  for (const [key, value] of Object.entries(runtimeHeaders(token))) headers.set(key, value);
   const response = await fetch(url, {
     ...init,
     headers,
@@ -68,21 +92,44 @@ async function kagentFetch(
   return response;
 }
 
+function asClient(
+  client: RuntimeClient | string,
+  namespace?: string,
+  name?: string,
+  token?: string
+): RuntimeClient {
+  if (typeof client === 'string') {
+    return {
+      mode: 'proxy',
+      cluster: '',
+      namespace: namespace || '',
+      name: name || '',
+      proxyBase: client,
+      token,
+    };
+  }
+  return { ...client, token: client.token ?? token };
+}
+
 export async function fetchAgentCard(
-  base: string,
+  client: RuntimeClient | string,
   namespace: string,
   name: string,
   token?: string,
   signal?: AbortSignal
 ): Promise<AgentCard> {
-  const response = await kagentFetch(agentCardUrl(base, namespace, name), token, {
+  const runtime = asClient(client, namespace, name, token);
+  const response = await kagentFetch(runtimeCardUrl(runtime), runtime.token, {
     method: 'GET',
     headers: { Accept: 'application/json', 'A2A-Version': A2A_VERSION },
     signal,
   });
   const text = await response.text();
   if (!response.ok)
-    throw new RuntimeHttpError(response.status, runtimeErrorMessage(response.status, text));
+    throw new RuntimeHttpError(
+      response.status,
+      runtimeErrorMessage(response.status, text, runtime.mode)
+    );
   return JSON.parse(text) as AgentCard;
 }
 
@@ -150,7 +197,8 @@ export function interpretA2AEvent(event: SseEvent): ChatTurn[] {
 }
 
 export async function streamChat(options: {
-  base: string;
+  client?: RuntimeClient;
+  base?: string;
   namespace: string;
   name: string;
   text: string;
@@ -159,23 +207,29 @@ export async function streamChat(options: {
   signal?: AbortSignal;
   onEvent: (turns: ChatTurn[], raw: SseEvent) => void;
 }) {
-  const response = await kagentFetch(
-    agentRpcUrl(options.base, options.namespace, options.name),
-    options.token,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-        'A2A-Version': A2A_VERSION,
-      },
-      body: JSON.stringify(streamingRequest(options.text, options.contextId)),
-      signal: options.signal,
-    }
+  const runtime = asClient(
+    options.client || options.base || '',
+    options.namespace,
+    options.name,
+    options.token
   );
+  const payload = streamingRequest(options.text, options.contextId);
+  const response = await kagentFetch(agentChatUrl(runtime), runtime.token, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'A2A-Version': A2A_VERSION,
+    },
+    body: JSON.stringify(payload),
+    signal: options.signal,
+  });
   if (!response.ok) {
     const body = await response.text();
-    throw new RuntimeHttpError(response.status, runtimeErrorMessage(response.status, body));
+    throw new RuntimeHttpError(
+      response.status,
+      runtimeErrorMessage(response.status, body, runtime.mode)
+    );
   }
   if (!response.body) throw new Error('The kagent API returned an empty stream.');
   for await (const event of readSseStream(response.body, options.signal)) {
