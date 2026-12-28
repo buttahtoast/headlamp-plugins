@@ -46,10 +46,17 @@ describe('SSE stream parsing', () => {
     expect(
       interpretA2AEvent({
         data: JSON.stringify({
-          result: { status: { state: 'TASK_STATE_WORKING' }, toolCall: 'search' },
+          result: { status: { state: 'TASK_STATE_WORKING' }, toolCall: { name: 'search' } },
         }),
       }).map(turn => turn.role)
     ).toEqual(['status', 'tool']);
+    expect(
+      interpretA2AEvent({
+        data: JSON.stringify({
+          result: { status: { state: 'TASK_STATE_WORKING' } },
+        }),
+      })[0]
+    ).toEqual(expect.objectContaining({ role: 'status', text: 'Working', status: 'Working' }));
     expect(
       interpretA2AEvent({ data: JSON.stringify({ error: { message: 'denied' } }) })[0]
     ).toEqual(expect.objectContaining({ role: 'error', text: 'denied' }));

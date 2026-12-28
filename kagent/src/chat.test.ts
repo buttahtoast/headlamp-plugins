@@ -1,0 +1,204 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyChatEvents,
+  conversationContextId,
+  finishConversationTurn,
+  interpretA2APayload,
+  mapTaskStatus,
+  startConversationTurn,
+  toolStatusLabel,
+} from './chat';
+import { markdownContainsRawHtml } from './markdown';
+
+describe('task status mapping', () => {
+  it('maps kagent A2A enums to human-readable labels', () => {
+    expect(mapTaskStatus('TASK_STATE_SUBMITTED')).toBe('Submitted');
+    expect(mapTaskStatus('TASK_STATE_WORKING')).toBe('Working');
+    expect(mapTaskStatus('TASK_STATE_COMPLETED')).toBe('Completed');
+    expect(mapTaskStatus('TASK_STATE_FAILED')).toBe('Failed');
+    expect(mapTaskStatus('TASK_STATE_CANCELED')).toBe('Canceled');
+    expect(mapTaskStatus('cancelled')).toBe('Canceled');
+    expect(mapTaskStatus('TASK_STATE_INPUT_REQUIRED')).toBe('Input required');
+    expect(toolStatusLabel('running')).toBe('Running');
+    expect(toolStatusLabel('completed')).toBe('Completed');
+  });
+});
+
+describe('A2A event interpretation', () => {
+  it('reads JSON-RPC status, artifact, and tool events', () => {
+    expect(
+      interpretA2APayload({
+        jsonrpc: '2.0',
+        result: {
+          statusUpdate: {
+            contextId: 'session-1',
+            status: { state: 'TASK_STATE_WORKING' },
+          },
+        },
+      })
+    ).toEqual([
+      expect.objectContaining({ role: 'status', status: 'Working', contextId: 'session-1' }),
+    ]);
+    expect(
+      interpretA2APayload({
+        result: {
+          artifactUpdate: {
+            append: true,
+            artifact: { artifactId: 'reply', parts: [{ text: 'Hello' }] },
+          },
+        },
+      })
+    ).toEqual([expect.objectContaining({ role: 'agent', text: 'Hello', append: true })]);
+    expect(
+      interpretA2APayload({
+        result: {
+          artifact: {
+            parts: [
+              {
+                data: { id: 'call-1', name: 'lookup', args: { query: 'pods' } },
+                metadata: { kagent_type: 'function_call' },
+              },
+            ],
+          },
+        },
+      })
+    ).toEqual([
+      expect.objectContaining({
+        role: 'tool',
+        tool: expect.objectContaining({ id: 'call-1', name: 'lookup' }),
+      }),
+    ]);
+  });
+
+  it('reads a Task snapshot and ADK function_response parts', () => {
+    const events = interpretA2APayload({
+      result: {
+        task: {
+          contextId: 'session-2',
+          status: { state: 'TASK_STATE_COMPLETED' },
+          artifacts: [
+            {
+              artifactId: 'reply',
+              parts: [{ text: 'Done' }],
+            },
+            {
+              artifactId: 'tool',
+              parts: [
+                {
+                  data: { id: 'call-1', name: 'lookup', response: { matches: 2 } },
+                  metadata: { adk_type: 'function_response' },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'status', status: 'Completed', contextId: 'session-2' }),
+        expect.objectContaining({ role: 'agent', text: 'Done' }),
+        expect.objectContaining({
+          role: 'tool',
+          tool: expect.objectContaining({ name: 'lookup', status: 'completed' }),
+        }),
+      ])
+    );
+    expect(conversationContextId(events)).toBe('session-2');
+  });
+});
+
+describe('conversation turn grouping', () => {
+  it('accumulates streamed tokens and keeps one status per turn', () => {
+    let conversation = [startConversationTurn('Summarize this agent')];
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({
+        result: {
+          statusUpdate: { contextId: 'session-1', status: { state: 'TASK_STATE_WORKING' } },
+        },
+      })
+    );
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({
+        result: { toolCall: { id: 'lookup', name: 'lookup', status: 'running' } },
+      })
+    );
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({
+        result: {
+          artifactUpdate: { artifact: { artifactId: 'reply', parts: [{ text: 'Hello' }] } },
+        },
+      })
+    );
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({
+        result: {
+          artifactUpdate: {
+            append: true,
+            artifact: { artifactId: 'reply', parts: [{ text: ' world' }] },
+          },
+        },
+      })
+    );
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({ result: { status: { state: 'TASK_STATE_COMPLETED' } } })
+    );
+    conversation = finishConversationTurn(conversation);
+    expect(conversation).toHaveLength(1);
+    expect(conversation[0].userText).toBe('Summarize this agent');
+    expect(conversation[0].agentText).toBe('Hello world');
+    expect(conversation[0].status).toBe('Completed');
+    expect(conversation[0].contextId).toBe('session-1');
+    expect(conversation[0].tools[0]).toEqual(
+      expect.objectContaining({ name: 'lookup', status: 'running' })
+    );
+  });
+
+  it('replaces an artifact when append is false and keeps separate turns', () => {
+    let conversation = [startConversationTurn('First')];
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({
+        result: { artifactUpdate: { artifact: { artifactId: 'reply', parts: [{ text: 'Hel' }] } } },
+      })
+    );
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({
+        result: {
+          artifactUpdate: { artifact: { artifactId: 'reply', parts: [{ text: 'Hello' }] } },
+        },
+      })
+    );
+    conversation = finishConversationTurn(conversation);
+    conversation = [...conversation, startConversationTurn('Second')];
+    conversation = applyChatEvents(
+      conversation,
+      interpretA2APayload({
+        result: {
+          artifactUpdate: {
+            artifact: { artifactId: 'reply', parts: [{ text: 'Follow-up reply' }] },
+          },
+        },
+      })
+    );
+    conversation = finishConversationTurn(conversation);
+    expect(conversation).toHaveLength(2);
+    expect(conversation[0].agentText).toBe('Hello');
+    expect(conversation[1].userText).toBe('Second');
+    expect(conversation[1].agentText).toBe('Follow-up reply');
+    expect(conversation[1].status).toBe('Completed');
+  });
+});
+
+describe('markdown safety', () => {
+  it('detects raw HTML so the renderer can keep it as text', () => {
+    expect(markdownContainsRawHtml('Hello <script>alert(1)</script>')).toBe(true);
+    expect(markdownContainsRawHtml('Use `kubectl get pods`')).toBe(false);
+  });
+});

@@ -102,11 +102,60 @@ function agentCard(namespace, name) {
   };
 }
 
+function replyFor(text, namespace, name, followUp) {
+  if (/code/i.test(text)) {
+    return [
+      `## Code sample for ${namespace}/${name}`,
+      '',
+      `You asked: **${text}**`,
+      '',
+      'Use this command to inspect the Agent:',
+      '',
+      '```bash',
+      `kubectl get agents.api.kagent.dev -n ${namespace} ${name} -o yaml`,
+      '```',
+      '',
+      '- Conditions report Ready',
+      '- Chat uses `SendStreamingMessage`',
+    ].join('\n');
+  }
+  if (followUp) {
+    return [
+      `## Follow-up for ${namespace}/${name}`,
+      '',
+      `You asked: **${text}**`,
+      '',
+      'Use this command to inspect the Agent:',
+      '',
+      '```bash',
+      `kubectl get agents.api.kagent.dev -n ${namespace} ${name} -o yaml`,
+      '```',
+      '',
+      '- Conditions report Ready',
+      '- Chat uses `SendStreamingMessage`',
+    ].join('\n');
+  }
+  return [
+    `## Summary for ${namespace}/${name}`,
+    '',
+    `You asked: **${text}**`,
+    '',
+    '- Agent is Ready',
+    '- Streaming is enabled',
+    '',
+    'Example:',
+    '```bash',
+    `kubectl get agents.api.kagent.dev -n ${namespace} ${name}`,
+    '```',
+  ].join('\n');
+}
+
 async function streamChat(req, res, namespace, name) {
   const body = JSON.parse((await readBody(req)) || '{}');
   const url = new URL(req.url || '/', 'https://127.0.0.1');
   if (rejectClientIdentity(url, body, res)) return;
   const text = body?.params?.message?.parts?.[0]?.text || '';
+  const followUp = Boolean(body?.params?.message?.contextId);
   const contextId = body?.params?.message?.contextId || randomUUID();
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -116,20 +165,83 @@ async function streamChat(req, res, namespace, name) {
   const send = payload => {
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
-  send({ jsonrpc: '2.0', result: { status: { state: 'TASK_STATE_SUBMITTED' }, contextId } });
+  send({
+    jsonrpc: '2.0',
+    result: {
+      task: {
+        id: randomUUID(),
+        contextId,
+        status: { state: 'TASK_STATE_SUBMITTED' },
+      },
+    },
+  });
   await new Promise(resolve => setTimeout(resolve, 150));
-  send({ jsonrpc: '2.0', result: { status: { state: 'TASK_STATE_WORKING' } } });
-  send({ jsonrpc: '2.0', result: { toolCall: { name: 'lookup', status: 'running' } } });
-  const reply = `Acknowledged "${text}" for ${namespace}/${name}. Streaming token`;
-  for (const token of reply.split(/(\s+)/)) {
+  send({
+    jsonrpc: '2.0',
+    result: { statusUpdate: { contextId, status: { state: 'TASK_STATE_WORKING' } } },
+  });
+  send({
+    jsonrpc: '2.0',
+    result: {
+      artifactUpdate: {
+        contextId,
+        artifact: {
+          artifactId: 'tool-lookup',
+          parts: [
+            {
+              data: {
+                id: 'call-lookup',
+                name: 'lookup',
+                args: { query: text, namespace, agent: name },
+              },
+              metadata: { kagent_type: 'function_call' },
+            },
+          ],
+        },
+      },
+    },
+  });
+  await new Promise(resolve => setTimeout(resolve, 120));
+  send({
+    jsonrpc: '2.0',
+    result: {
+      artifactUpdate: {
+        contextId,
+        artifact: {
+          artifactId: 'tool-lookup',
+          parts: [
+            {
+              data: {
+                id: 'call-lookup',
+                name: 'lookup',
+                response: { matches: 2, summary: 'assistant is Ready' },
+              },
+              metadata: { kagent_type: 'function_response' },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const tokens = replyFor(text, namespace, name, followUp).split(/(\s+)/);
+  for (const [index, token] of tokens.entries()) {
     if (req.aborted) return;
     send({
       jsonrpc: '2.0',
-      result: { artifact: { artifactId: 'reply', parts: [{ text: token }] } },
+      result: {
+        artifactUpdate: {
+          contextId,
+          append: index > 0,
+          artifact: { artifactId: 'reply', parts: [{ text: token }] },
+        },
+      },
     });
-    await new Promise(resolve => setTimeout(resolve, 40));
+    await new Promise(resolve => setTimeout(resolve, 25));
   }
-  send({ jsonrpc: '2.0', result: { status: { state: 'TASK_STATE_COMPLETED' } } });
+  send({
+    jsonrpc: '2.0',
+    result: { statusUpdate: { contextId, status: { state: 'TASK_STATE_COMPLETED' } } },
+  });
   res.write('data: [DONE]\n\n');
   res.end();
 }
