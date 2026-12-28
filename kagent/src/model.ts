@@ -4,8 +4,14 @@ export const KAGENT_API = `${KAGENT_GROUP}/${KAGENT_VERSION}`;
 export const ATE_GROUP = 'ate.dev';
 export const ATE_VERSION = 'v1';
 export const ATE_API = `${ATE_GROUP}/${ATE_VERSION}`;
+export const SUBRESOURCES_GROUP = 'subresources.kagent.dev';
+export const SUBRESOURCES_VERSION = 'v1alpha3';
+export const SUBRESOURCES_API = `${SUBRESOURCES_GROUP}/${SUBRESOURCES_VERSION}`;
 export const DEFAULT_PROXY_BASE = '/kagent-api';
+export const DEFAULT_RUNTIME_MODE = 'subresources' as const;
 export const PLUGIN_NAME = 'kagent';
+
+export type RuntimeMode = 'subresources' | 'proxy';
 
 export interface Condition {
   type: string;
@@ -305,10 +311,35 @@ export function resolveQueryNamespaces(selected: string[], accessible: string[])
   return unique.filter(name => selected.includes(name));
 }
 
-export function chatAccess(permissions: { get?: boolean; update?: boolean }) {
-  if (permissions.update) return 'chat' as const;
+export function normalizeRuntimeMode(value?: string): RuntimeMode {
+  return value === 'proxy' ? 'proxy' : DEFAULT_RUNTIME_MODE;
+}
+
+export function chatAccess(permissions: {
+  get?: boolean;
+  update?: boolean;
+  chatCreate?: boolean;
+  mode?: RuntimeMode;
+}) {
+  const mode = permissions.mode || DEFAULT_RUNTIME_MODE;
+  const canChat =
+    mode === 'proxy'
+      ? permissions.update === true
+      : permissions.update === true && permissions.chatCreate === true;
+  if (canChat) return 'chat' as const;
   if (permissions.get) return 'readonly' as const;
   return 'denied' as const;
+}
+
+export function chatDeniedMessage(namespace: string | undefined, mode: RuntimeMode) {
+  if (mode === 'proxy') {
+    return `Chat requires update permission on agents.api.kagent.dev in ${namespace}. You can still inspect this Agent`;
+  }
+  return `Chat requires update permission on agents.api.kagent.dev and create permission on agents/chat.subresources.kagent.dev in ${namespace}. You can still inspect this Agent`;
+}
+
+export function subresourcesUnavailableMessage() {
+  return `The ${SUBRESOURCES_API} APIService is not installed in this cluster. Install the aggregated API server, or switch Settings → Plugins → kagent to a same-origin reverse proxy path.`;
 }
 
 export function writeControlsAllowed(permissions: {

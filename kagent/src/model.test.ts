@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   chatAccess,
   normalizeProxyBase,
+  normalizeRuntimeMode,
   readyLabel,
   resolveQueryNamespaces,
   resourcePath,
@@ -96,12 +97,27 @@ describe('CRD helpers', () => {
     expect(normalizeProxyBase('/kagent-api/')).toBe('/kagent-api');
     expect(() => normalizeProxyBase('https://example.invalid')).toThrow(/start with \//);
   });
+
+  it('defaults runtime mode to the aggregated subresources API', () => {
+    expect(normalizeRuntimeMode(undefined)).toBe('subresources');
+    expect(normalizeRuntimeMode('proxy')).toBe('proxy');
+    expect(normalizeRuntimeMode('other')).toBe('subresources');
+  });
 });
 
 describe('RBAC gating', () => {
-  it('requires update on agents for chat and still allows read-only inspection', () => {
-    expect(chatAccess({ get: true, update: true })).toBe('chat');
-    expect(chatAccess({ get: true, update: false })).toBe('readonly');
+  it('requires update on agents and create on agents/chat in subresources mode', () => {
+    expect(chatAccess({ get: true, update: true, chatCreate: true, mode: 'subresources' })).toBe(
+      'chat'
+    );
+    expect(chatAccess({ get: true, update: true, chatCreate: false, mode: 'subresources' })).toBe(
+      'readonly'
+    );
+    expect(chatAccess({ get: true, update: false, chatCreate: true, mode: 'subresources' })).toBe(
+      'readonly'
+    );
+    expect(chatAccess({ get: true, update: false, mode: 'proxy' })).toBe('readonly');
+    expect(chatAccess({ get: true, update: true, mode: 'proxy' })).toBe('chat');
     expect(chatAccess({ get: false, update: false })).toBe('denied');
   });
 

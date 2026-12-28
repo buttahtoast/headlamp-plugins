@@ -23,6 +23,7 @@ import { useHistory, useParams } from 'react-router-dom';
 import YAML from 'yaml';
 import { AgentCard, ChatTurn, fetchAgentCard, streamChat } from './a2a';
 import {
+  allowed,
   deleteResource,
   discoverAccessibleNamespaces,
   getObject,
@@ -34,21 +35,36 @@ import { connectCall, services } from './connect';
 import {
   age,
   chatAccess,
+  chatDeniedMessage,
   errorMessage,
   Manifest,
   ResourceDescriptor,
   ResourceId,
   resources,
   specSummary,
+  SUBRESOURCES_GROUP,
+  subresourcesUnavailableMessage,
   writeControlsAllowed,
 } from './model';
-import { currentProxyBase } from './settings';
+import { currentProxyBase, currentRuntimeMode } from './settings';
 import { resolveClusterToken } from './token';
+import { probeSubresourcesApi, RuntimeClient } from './transport';
 
 type View = 'overview' | ResourceId;
 
 function clusterToken(cluster: string) {
   return resolveClusterToken(cluster, name => Utils.auth.getToken(name));
+}
+
+function runtimeClient(cluster: string, item: Manifest): RuntimeClient {
+  return {
+    mode: currentRuntimeMode(),
+    cluster,
+    namespace: item.metadata.namespace || '',
+    name: item.metadata.name,
+    proxyBase: currentProxyBase(),
+    token: clusterToken(cluster),
+  };
 }
 
 function displayValue(value: unknown) {
@@ -390,14 +406,35 @@ function DetailPage({
   const [yamlOpen, setYamlOpen] = useState(false);
   const [yamlText, setYamlText] = useState('');
   const [actionError, setActionError] = useState('');
+  const [subresourcesAvailable, setSubresourcesAvailable] = useState(true);
   const controls = writeControlsAllowed(permissions);
+  const mode = currentRuntimeMode();
 
   useEffect(() => {
     if (!item) return;
     void resourcePermissions(cluster, descriptor, item.metadata.namespace, item.metadata.name).then(
-      setPermissions
+      async result => {
+        const chatCreate =
+          mode === 'subresources'
+            ? await allowed(cluster, {
+                group: SUBRESOURCES_GROUP,
+                resource: 'agents/chat',
+                verb: 'create',
+                namespace: item.metadata.namespace,
+                name: item.metadata.name,
+              })
+            : true;
+        setPermissions({ ...result, chatCreate });
+      }
     );
-  }, [cluster, descriptor, item]);
+    if (descriptor.kind === 'Agent' && mode === 'subresources') {
+      void probeSubresourcesApi(cluster, clusterToken(cluster)).then(result => {
+        setSubresourcesAvailable(result.available);
+      });
+    } else {
+      setSubresourcesAvailable(true);
+    }
+  }, [cluster, descriptor, item, mode]);
 
   if (loading) return <LinearProgress />;
   if (error) return <Alert severity="error">{error}</Alert>;
@@ -444,6 +481,11 @@ function DetailPage({
       {actionError && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {actionError}
+        </Alert>
+      )}
+      {descriptor.kind === 'Agent' && mode === 'subresources' && !subresourcesAvailable && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {subresourcesUnavailableMessage()}
         </Alert>
       )}
       {descriptor.kind === 'Agent' && (
@@ -553,7 +595,8 @@ function AgentChat({
   item: Manifest;
   permissions: Record<string, boolean>;
 }) {
-  const access = chatAccess(permissions);
+  const mode = currentRuntimeMode();
+  const access = chatAccess({ ...permissions, mode });
   const [card, setCard] = useState<AgentCard>();
   const [cardError, setCardError] = useState('');
   const [input, setInput] = useState('');
@@ -565,16 +608,18 @@ function AgentChat({
       undefined
   );
   const abortRef = useRef<AbortController>();
-  const token = clusterToken(cluster);
-  const base = currentProxyBase();
+  const client = runtimeClient(cluster, item);
 
   useEffect(() => {
     const abort = new AbortController();
-    fetchAgentCard(base, item.metadata.namespace!, item.metadata.name, token, abort.signal)
+    fetchAgentCard(client, item.metadata.namespace!, item.metadata.name, client.token, abort.signal)
       .then(setCard)
-      .catch(error => setCardError(errorMessage(error)));
+      .catch(error => {
+        if ((error as { name?: string }).name === 'AbortError' || abort.signal.aborted) return;
+        setCardError(errorMessage(error));
+      });
     return () => abort.abort();
-  }, [base, item.metadata.namespace, item.metadata.name, token]);
+  }, [client.mode, client.cluster, client.namespace, client.name, client.proxyBase, client.token]);
 
   async function send() {
     if (!input.trim() || access !== 'chat') return;
@@ -589,11 +634,11 @@ function AgentChat({
     setInput('');
     try {
       await streamChat({
-        base,
+        client,
         namespace: item.metadata.namespace!,
         name: item.metadata.name,
         text,
-        token,
+        token: client.token,
         contextId,
         signal: controller.signal,
         onEvent: next => {
@@ -629,8 +674,7 @@ function AgentChat({
     <Stack spacing={2}>
       {access !== 'chat' && (
         <Alert severity="warning">
-          Chat requires update permission on agents.api.kagent.dev in {item.metadata.namespace}. You
-          can still inspect this Agent
+          {chatDeniedMessage(item.metadata.namespace, mode)}
           {permissions.get ? ' and its agent card' : ''}.
         </Alert>
       )}
@@ -722,12 +766,12 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [sessionId, setSessionId] = useState('');
-  const token = clusterToken(cluster);
-  const base = currentProxyBase();
+  const client = runtimeClient(cluster, item);
   const agent = useMemo(
     () => ({ namespace: item.metadata.namespace, name: item.metadata.name }),
     [item.metadata.namespace, item.metadata.name]
   );
+  const scoped = client.mode === 'subresources';
 
   useEffect(() => {
     const abort = new AbortController();
@@ -738,12 +782,12 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
       try {
         if (tab === 'sessions') {
           const response = await connectCall<{ sessions?: any[] }>(
-            base,
-            token,
+            client,
+            client.token,
             {
               service: services.sessions,
               method: 'ListSessions',
-              body: { agent: { namespace: agent.namespace, name: agent.name } },
+              body: scoped ? {} : { agent: { namespace: agent.namespace, name: agent.name } },
             },
             abort.signal
           );
@@ -754,8 +798,8 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
             setError('Select a session on the Sessions tab, then return here to list tasks.');
           } else {
             const response = await connectCall<{ result?: { tasks?: any[] } }>(
-              base,
-              token,
+              client,
+              client.token,
               {
                 service: services.tasks,
                 method: 'ListTasks',
@@ -767,20 +811,20 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
           }
         } else if (tab === 'memory') {
           const response = await connectCall<{ memories?: any[] }>(
-            base,
-            token,
+            client,
+            client.token,
             {
               service: services.memory,
               method: 'List',
-              body: { agentName: `${agent.namespace}/${agent.name}` },
+              body: scoped ? {} : { agentName: `${agent.namespace}/${agent.name}` },
             },
             abort.signal
           );
           setRows(response.memories || []);
         } else if (tab === 'schedules') {
           const response = await connectCall<{ scheduledRuns?: any[] }>(
-            base,
-            token,
+            client,
+            client.token,
             { service: services.schedules, method: 'ListScheduledRuns', body: {} },
             abort.signal
           );
@@ -793,8 +837,8 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
           );
         } else if (tab === 'sandboxes') {
           const response = await connectCall<{ sandboxes?: any[] }>(
-            base,
-            token,
+            client,
+            client.token,
             { service: services.sandboxes, method: 'ListSandboxes', body: {} },
             abort.signal
           );
@@ -805,8 +849,8 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
             setError('Select a session on the Sessions tab to inspect checkpoints.');
           } else {
             const response = await connectCall<{ checkpoints?: any[] }>(
-              base,
-              token,
+              client,
+              client.token,
               { service: services.checkpoints, method: 'ListCheckpoints', body: { sessionId } },
               abort.signal
             );
@@ -814,6 +858,7 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
           }
         }
       } catch (err) {
+        if ((err as { name?: string }).name === 'AbortError' || abort.signal.aborted) return;
         setRows([]);
         setError(errorMessage(err));
       } finally {
@@ -822,7 +867,18 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
     }
     void load();
     return () => abort.abort();
-  }, [tab, base, token, agent, sessionId]);
+  }, [
+    tab,
+    client.mode,
+    client.cluster,
+    client.namespace,
+    client.name,
+    client.proxyBase,
+    client.token,
+    agent,
+    sessionId,
+    scoped,
+  ]);
 
   useEffect(() => {
     const stored = sessionStorage.getItem(`kagent-session:${agent.namespace}/${agent.name}`);

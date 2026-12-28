@@ -189,6 +189,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'POST' && url.pathname.startsWith('/kagent-api/api/')) {
     const body = JSON.parse((await readBody(req)) || '{}');
+    if (url.searchParams.has('user_id') || url.searchParams.has('userId') || body.user_id || body.userId) {
+      json(res, 403, { error: 'client-supplied user identity is not allowed' });
+      return;
+    }
     const result = connect(url.pathname.replace(/^\/kagent-api\/api\//, ''), body);
     if (!result) {
       json(res, 404, { error: 'unknown method' });

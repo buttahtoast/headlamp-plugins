@@ -1,0 +1,277 @@
+import fs from 'node:fs';
+import https from 'node:https';
+import { randomUUID } from 'node:crypto';
+
+const port = Number(process.env.PORT || 8443);
+const sessions = [
+  {
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'Morning check',
+    creator: 'admin@kagent.dev',
+    state: 'RUNTIME_STATE_READY',
+    agent: { ref: { namespace: 'kagent', name: 'assistant' } },
+  },
+];
+const tasks = {
+  '11111111-1111-4111-8111-111111111111': [
+    {
+      id: 'task-1',
+      contextId: '11111111-1111-4111-8111-111111111111',
+      status: { state: 'TASK_STATE_COMPLETED' },
+    },
+  ],
+};
+
+const resources = [
+  { name: 'agents/card', namespaced: true, kind: 'AgentCard', verbs: ['get'] },
+  { name: 'agents/chat', namespaced: true, kind: 'AgentChat', verbs: ['create'] },
+  { name: 'agents/sessions', namespaced: true, kind: 'AgentSession', verbs: ['create'] },
+  { name: 'agents/tasks', namespaced: true, kind: 'AgentTask', verbs: ['create'] },
+  { name: 'agents/memories', namespaced: true, kind: 'AgentMemory', verbs: ['create'] },
+  { name: 'agents/scheduledruns', namespaced: true, kind: 'AgentScheduledRun', verbs: ['create'] },
+  { name: 'agents/sandboxes', namespaced: true, kind: 'AgentSandbox', verbs: ['create'] },
+  { name: 'agents/checkpoints', namespaced: true, kind: 'AgentCheckpoint', verbs: ['create'] },
+];
+
+function json(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  });
+  res.end(payload);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function containsUserId(value) {
+  if (Array.isArray(value)) return value.some(containsUserId);
+  if (!value || typeof value !== 'object') return false;
+  for (const [key, nested] of Object.entries(value)) {
+    if (key === 'user_id' || key === 'userId') return true;
+    if (containsUserId(nested)) return true;
+  }
+  return false;
+}
+
+function rejectClientIdentity(url, body, res) {
+  if (url.searchParams.has('user_id') || url.searchParams.has('userId') || containsUserId(body)) {
+    json(res, 403, {
+      kind: 'Status',
+      apiVersion: 'v1',
+      status: 'Failure',
+      message: 'client-supplied user identity is not allowed',
+      reason: 'Forbidden',
+      code: 403,
+    });
+    return true;
+  }
+  return false;
+}
+
+function agentCard(namespace, name) {
+  return {
+    name,
+    description: `Mock agent card for ${namespace}/${name}`,
+    version: '1.0.3',
+    capabilities: {
+      streaming: true,
+      pushNotifications: true,
+      extensions: [{ uri: 'https://kagent.dev/extensions/usage/v1', description: 'Token usage' }],
+    },
+    skills: [
+      { id: 'inspect', name: 'Inspect cluster', description: 'Summarize namespaced resources' },
+      { id: 'explain', name: 'Explain status', description: 'Explain Agent conditions' },
+    ],
+    defaultInputModes: ['text'],
+    defaultOutputModes: ['text'],
+    supportedInterfaces: [
+      {
+        url: `/apis/subresources.kagent.dev/v1alpha3/namespaces/${namespace}/agents/${name}/chat`,
+        protocolBinding: 'JSONRPC',
+        protocolVersion: '1.0',
+      },
+    ],
+  };
+}
+
+async function streamChat(req, res, namespace, name) {
+  const body = JSON.parse((await readBody(req)) || '{}');
+  const url = new URL(req.url || '/', 'https://127.0.0.1');
+  if (rejectClientIdentity(url, body, res)) return;
+  const text = body?.params?.message?.parts?.[0]?.text || '';
+  const contextId = body?.params?.message?.contextId || randomUUID();
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+  });
+  const send = payload => {
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+  send({ jsonrpc: '2.0', result: { status: { state: 'TASK_STATE_SUBMITTED' }, contextId } });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  send({ jsonrpc: '2.0', result: { status: { state: 'TASK_STATE_WORKING' } } });
+  send({ jsonrpc: '2.0', result: { toolCall: { name: 'lookup', status: 'running' } } });
+  const reply = `Acknowledged "${text}" for ${namespace}/${name}. Streaming token`;
+  for (const token of reply.split(/(\s+)/)) {
+    if (req.aborted) return;
+    send({
+      jsonrpc: '2.0',
+      result: { artifact: { artifactId: 'reply', parts: [{ text: token }] } },
+    });
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  send({ jsonrpc: '2.0', result: { status: { state: 'TASK_STATE_COMPLETED' } } });
+  res.write('data: [DONE]\n\n');
+  res.end();
+}
+
+function connect(subresource, method, body, namespace, name) {
+  if (subresource === 'sessions' && method === 'ListSessions') {
+    return {
+      sessions: sessions.map(item => ({
+        ...item,
+        agent: { ref: { namespace, name } },
+      })),
+    };
+  }
+  if (subresource === 'tasks' && method === 'ListTasks') {
+    return { result: { tasks: tasks[body.sessionId] || tasks[sessions[0].id] } };
+  }
+  if (subresource === 'memories' && method === 'List') {
+    return {
+      memories: [
+        {
+          id: 'mem-1',
+          content: `Preference recorded for ${namespace}/${name}`,
+          accessCount: 3,
+        },
+      ],
+    };
+  }
+  if (subresource === 'scheduledruns' && method === 'ListScheduledRuns') {
+    return {
+      scheduledRuns: [
+        {
+          id: '22222222-2222-4222-8222-222222222222',
+          agent: { namespace, name },
+          config: { name: 'Weekday summary', schedule: '0 9 * * 1-5', paused: false },
+          nextExecutionTime: new Date(Date.now() + 3600_000).toISOString(),
+        },
+      ],
+    };
+  }
+  if (subresource === 'sandboxes' && method === 'ListSandboxes') {
+    return {
+      sandboxes: [
+        {
+          id: '33333333-3333-4333-8333-333333333333',
+          name: 'scratch',
+          state: 'RUNTIME_STATE_READY',
+        },
+      ],
+    };
+  }
+  if (subresource === 'checkpoints' && method === 'ListCheckpoints') {
+    return {
+      checkpoints: [
+        {
+          id: '44444444-4444-4444-8444-444444444444',
+          sessionId: body.sessionId || sessions[0].id,
+          name: 'After first reply',
+          state: 'CHECKPOINT_STATE_READY',
+        },
+      ],
+    };
+  }
+  return undefined;
+}
+
+const tls = {
+  key: fs.readFileSync(process.env.TLS_KEY || '/tls/tls.key'),
+  cert: fs.readFileSync(process.env.TLS_CERT || '/tls/tls.crt'),
+};
+
+const server = https.createServer(tls, async (req, res) => {
+  const url = new URL(req.url || '/', 'https://127.0.0.1');
+  if (url.pathname === '/healthz' || url.pathname === '/readyz') {
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/apis') {
+    json(res, 200, {
+      kind: 'APIGroupList',
+      apiVersion: 'v1',
+      groups: [
+        {
+          name: 'subresources.kagent.dev',
+          versions: [{ groupVersion: 'subresources.kagent.dev/v1alpha3', version: 'v1alpha3' }],
+          preferredVersion: {
+            groupVersion: 'subresources.kagent.dev/v1alpha3',
+            version: 'v1alpha3',
+          },
+        },
+      ],
+    });
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/apis/subresources.kagent.dev/v1alpha3') {
+    json(res, 200, {
+      kind: 'APIResourceList',
+      apiVersion: 'v1',
+      groupVersion: 'subresources.kagent.dev/v1alpha3',
+      resources: resources.map(item => ({ singularName: '', ...item })),
+    });
+    return;
+  }
+
+  const match = url.pathname.match(
+    /^\/apis\/subresources\.kagent\.dev\/v1alpha3\/namespaces\/([^/]+)\/agents\/([^/]+)\/(card|chat|sessions|tasks|memories|scheduledruns|sandboxes|checkpoints)$/
+  );
+  if (!match) {
+    json(res, 404, { kind: 'Status', status: 'Failure', message: 'not found', code: 404 });
+    return;
+  }
+  const namespace = decodeURIComponent(match[1]);
+  const name = decodeURIComponent(match[2]);
+  const subresource = match[3];
+
+  if (req.method === 'GET' && subresource === 'card') {
+    if (rejectClientIdentity(url, {}, res)) return;
+    json(res, 200, agentCard(namespace, name));
+    return;
+  }
+  if (req.method === 'POST' && subresource === 'chat') {
+    await streamChat(req, res, namespace, name);
+    return;
+  }
+  if (req.method === 'POST') {
+    const body = JSON.parse((await readBody(req)) || '{}');
+    if (rejectClientIdentity(url, body, res)) return;
+    const method = url.searchParams.get('method');
+    if (!method) {
+      json(res, 400, { error: 'method query parameter is required' });
+      return;
+    }
+    const result = connect(subresource, method, body, namespace, name);
+    if (!result) {
+      json(res, 404, { error: 'unknown method' });
+      return;
+    }
+    json(res, 200, result);
+    return;
+  }
+  json(res, 405, { error: 'method not allowed' });
+});
+
+server.listen(port, '0.0.0.0', () => {
+  console.log(`mock subresources API listening on ${port}`);
+});

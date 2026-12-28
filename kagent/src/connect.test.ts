@@ -49,7 +49,7 @@ describe('Connect API client', () => {
       );
       await expect(
         connectCall('/kagent-api', 'token', { service: services.sessions, method: 'ListSessions' })
-      ).rejects.toMatchObject({ status, message: runtimeErrorMessage(status, '') });
+      ).rejects.toMatchObject({ status, message: runtimeErrorMessage(status, '', 'proxy') });
     }
   });
 

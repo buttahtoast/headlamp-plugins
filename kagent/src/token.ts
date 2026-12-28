@@ -4,9 +4,9 @@
  * when a getToken override is registered, or when a token is still present in
  * local storage from an older session or a custom auth provider.
  *
- * Same-origin /kagent-api requests also send credentials so a reverse proxy can
- * read Headlamp cookies when they are in scope. When a bearer token is readable,
- * it is forwarded as Authorization: Bearer <token>.
+ * Cluster-proxy and same-origin reverse-proxy requests send credentials so
+ * Headlamp cookies are forwarded. When a bearer token is readable, it is
+ * forwarded as Authorization: Bearer <token>.
  */
 
 export type TokenReader = (cluster: string) => string | undefined | null;
