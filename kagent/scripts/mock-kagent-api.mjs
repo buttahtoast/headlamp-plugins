@@ -92,17 +92,55 @@ async function streamChat(req, res, namespace, name) {
   const send = payload => {
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
-  send({ jsonrpc: '2.0', result: { status: { state: 'TASK_STATE_SUBMITTED' }, contextId } });
+  send({
+    jsonrpc: '2.0',
+    result: { statusUpdate: { contextId, status: { state: 'TASK_STATE_SUBMITTED' } } },
+  });
   await new Promise(resolve => setTimeout(resolve, 150));
-  send({ jsonrpc: '2.0', result: { status: { state: 'TASK_STATE_WORKING' } } });
-  send({ jsonrpc: '2.0', result: { toolCall: { name: 'lookup', status: 'running' } } });
-  const reply = `Acknowledged "${text}" for ${namespace}/${name}. Streaming token`;
-  for (const token of reply.split(/(\s+)/)) {
+  send({
+    jsonrpc: '2.0',
+    result: { statusUpdate: { contextId, status: { state: 'TASK_STATE_WORKING' } } },
+  });
+  send({
+    jsonrpc: '2.0',
+    result: {
+      artifactUpdate: {
+        contextId,
+        artifact: {
+          artifactId: 'tool-lookup',
+          parts: [
+            {
+              data: { id: 'call-lookup', name: 'lookup', args: { query: text } },
+              metadata: { kagent_type: 'function_call' },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const reply = /code/i.test(text)
+    ? `## Code sample for ${namespace}/${name}\n\nYou asked: **${text}**\n\n\`\`\`bash\nkubectl get agents.api.kagent.dev -n ${namespace} ${name} -o yaml\n\`\`\``
+    : body?.params?.message?.contextId
+    ? `## Follow-up for ${namespace}/${name}\n\nYou asked: **${text}**\n\n\`\`\`bash\nkubectl get agents.api.kagent.dev -n ${namespace} ${name} -o yaml\n\`\`\``
+    : `## Summary for ${namespace}/${name}\n\nYou asked: **${text}**\n\n- Agent is Ready\n\n\`\`\`bash\nkubectl get agents.api.kagent.dev -n ${namespace} ${name}\n\`\`\``;
+  for (const [index, token] of reply.split(/(\s+)/).entries()) {
     if (req.aborted) return;
-    send({ jsonrpc: '2.0', result: { artifact: { artifactId: 'reply', parts: [{ text: token }] } } });
-    await new Promise(resolve => setTimeout(resolve, 40));
+    send({
+      jsonrpc: '2.0',
+      result: {
+        artifactUpdate: {
+          contextId,
+          append: index > 0,
+          artifact: { artifactId: 'reply', parts: [{ text: token }] },
+        },
+      },
+    });
+    await new Promise(resolve => setTimeout(resolve, 25));
   }
-  send({ jsonrpc: '2.0', result: { status: { state: 'TASK_STATE_COMPLETED' } } });
+  send({
+    jsonrpc: '2.0',
+    result: { statusUpdate: { contextId, status: { state: 'TASK_STATE_COMPLETED' } } },
+  });
   res.write('data: [DONE]\n\n');
   res.end();
 }

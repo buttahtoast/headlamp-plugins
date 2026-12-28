@@ -1,3 +1,4 @@
+import { ChatEvent, interpretA2APayload } from './chat';
 import { RuntimeMode } from './model';
 import { readSseStream, SseEvent } from './sse';
 import {
@@ -25,11 +26,7 @@ export interface AgentCard {
   [key: string]: unknown;
 }
 
-export interface ChatTurn {
-  id: string;
-  role: 'user' | 'agent' | 'status' | 'tool' | 'error';
-  text: string;
-}
+export type ChatTurn = ChatEvent;
 
 export class RuntimeHttpError extends Error {
   status: number;
@@ -151,49 +148,11 @@ export function streamingRequest(text: string, contextId?: string) {
 
 export function interpretA2AEvent(event: SseEvent): ChatTurn[] {
   if (!event.data || event.data === '[DONE]') return [];
-  let payload: any;
   try {
-    payload = JSON.parse(event.data);
+    return interpretA2APayload(JSON.parse(event.data));
   } catch {
     return [{ id: crypto.randomUUID(), role: 'status', text: event.data }];
   }
-  if (payload.error) {
-    return [
-      {
-        id: crypto.randomUUID(),
-        role: 'error',
-        text: payload.error.message || JSON.stringify(payload.error),
-      },
-    ];
-  }
-  const result = payload.result ?? payload;
-  const turns: ChatTurn[] = [];
-  const state = result.status?.state || result.state || result.task?.status?.state;
-  if (state) {
-    turns.push({ id: crypto.randomUUID(), role: 'status', text: String(state) });
-  }
-  const artifact = result.artifact || result.artifactUpdate?.artifact;
-  const parts = artifact?.parts || result.parts || result.message?.parts || [];
-  const text = parts
-    .map((part: any) => part.text || part.data || '')
-    .filter(Boolean)
-    .join('');
-  if (text) turns.push({ id: crypto.randomUUID(), role: 'agent', text });
-  const tool =
-    result.toolCall ||
-    result.status?.message?.metadata?.tool ||
-    parts.find((part: any) => part.kind === 'tool' || part.tool)?.tool;
-  if (tool) {
-    turns.push({
-      id: crypto.randomUUID(),
-      role: 'tool',
-      text: typeof tool === 'string' ? tool : JSON.stringify(tool),
-    });
-  }
-  if (!turns.length && result.kind) {
-    turns.push({ id: crypto.randomUUID(), role: 'status', text: String(result.kind) });
-  }
-  return turns;
 }
 
 export async function streamChat(options: {

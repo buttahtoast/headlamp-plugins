@@ -169,7 +169,7 @@ describe('SSE chat over /chat', () => {
     expect(JSON.stringify(JSON.parse(fetchMock.mock.calls[0][1].body))).not.toMatch(
       /user_id|userId/
     );
-    expect(turns).toEqual(['status:TASK_STATE_WORKING', 'agent:hello']);
+    expect(turns).toEqual(['status:Working', 'agent:hello']);
   });
 
   it('loads the agent card from /card', async () => {

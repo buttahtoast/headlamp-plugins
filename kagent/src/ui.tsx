@@ -17,11 +17,10 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useHistory, useParams } from 'react-router-dom';
 import YAML from 'yaml';
-import { AgentCard, ChatTurn, fetchAgentCard, streamChat } from './a2a';
 import {
   allowed,
   deleteResource,
@@ -31,11 +30,10 @@ import {
   resourcePermissions,
   saveResource,
 } from './api';
+import { AgentChat } from './ChatPanel';
 import { connectCall, services } from './connect';
 import {
   age,
-  chatAccess,
-  chatDeniedMessage,
   errorMessage,
   Manifest,
   ResourceDescriptor,
@@ -502,7 +500,7 @@ function DetailPage({
       )}
       {tab === 'overview' && <OverviewDetail item={item} yaml={yaml} />}
       {descriptor.kind === 'Agent' && tab === 'chat' && (
-        <AgentChat cluster={cluster} item={item} permissions={permissions} />
+        <AgentChat item={item} permissions={permissions} client={runtimeClient(cluster, item)} />
       )}
       {descriptor.kind === 'Agent' && tab !== 'overview' && tab !== 'chat' && (
         <RuntimePanel cluster={cluster} item={item} tab={tab} />
@@ -582,180 +580,6 @@ function OverviewDetail({ item, yaml }: { item: Manifest; yaml: string }) {
       >
         {yaml}
       </Box>
-    </Stack>
-  );
-}
-
-function AgentChat({
-  cluster,
-  item,
-  permissions,
-}: {
-  cluster: string;
-  item: Manifest;
-  permissions: Record<string, boolean>;
-}) {
-  const mode = currentRuntimeMode();
-  const access = chatAccess({ ...permissions, mode });
-  const [card, setCard] = useState<AgentCard>();
-  const [cardError, setCardError] = useState('');
-  const [input, setInput] = useState('');
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [contextId, setContextId] = useState<string | undefined>(
-    () =>
-      sessionStorage.getItem(`kagent-session:${item.metadata.namespace}/${item.metadata.name}`) ||
-      undefined
-  );
-  const abortRef = useRef<AbortController>();
-  const client = runtimeClient(cluster, item);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    fetchAgentCard(client, item.metadata.namespace!, item.metadata.name, client.token, abort.signal)
-      .then(setCard)
-      .catch(error => {
-        if ((error as { name?: string }).name === 'AbortError' || abort.signal.aborted) return;
-        setCardError(errorMessage(error));
-      });
-    return () => abort.abort();
-  }, [client.mode, client.cluster, client.namespace, client.name, client.proxyBase, client.token]);
-
-  async function send() {
-    if (!input.trim() || access !== 'chat') return;
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setBusy(true);
-    setTurns(current => [
-      ...current,
-      { id: crypto.randomUUID(), role: 'user', text: input.trim() },
-    ]);
-    const text = input.trim();
-    setInput('');
-    try {
-      await streamChat({
-        client,
-        namespace: item.metadata.namespace!,
-        name: item.metadata.name,
-        text,
-        token: client.token,
-        contextId,
-        signal: controller.signal,
-        onEvent: next => {
-          setTurns(current => {
-            const copy = [...current];
-            for (const turn of next) {
-              if (turn.role === 'agent' && copy.at(-1)?.role === 'agent') {
-                copy[copy.length - 1] = {
-                  ...copy[copy.length - 1],
-                  text: copy[copy.length - 1].text + turn.text,
-                };
-              } else {
-                copy.push(turn);
-              }
-            }
-            return copy;
-          });
-        },
-      });
-    } catch (error) {
-      if ((error as { name?: string }).name !== 'AbortError') {
-        setTurns(current => [
-          ...current,
-          { id: crypto.randomUUID(), role: 'error', text: errorMessage(error) },
-        ]);
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Stack spacing={2}>
-      {access !== 'chat' && (
-        <Alert severity="warning">
-          {chatDeniedMessage(item.metadata.namespace, mode)}
-          {permissions.get ? ' and its agent card' : ''}.
-        </Alert>
-      )}
-      {cardError && <Alert severity="warning">{cardError}</Alert>}
-      {card && (
-        <SimpleTable
-          columns={[
-            { label: 'Agent card', getter: (row: { label: string; value: string }) => row.label },
-            { label: 'Value', getter: (row: { label: string; value: string }) => row.value },
-          ]}
-          data={[
-            { label: 'Name', value: card.name || item.metadata.name },
-            { label: 'Description', value: card.description || '—' },
-            { label: 'Streaming', value: card.capabilities?.streaming ? 'yes' : 'no' },
-            {
-              label: 'Skills',
-              value: (card.skills || []).map(skill => skill.name || skill.id).join(', ') || '—',
-            },
-          ]}
-        />
-      )}
-      {contextId && (
-        <Alert severity="info">
-          Resuming session {contextId}.{' '}
-          <Button
-            size="small"
-            onClick={() => {
-              sessionStorage.removeItem(
-                `kagent-session:${item.metadata.namespace}/${item.metadata.name}`
-              );
-              setContextId(undefined);
-            }}
-          >
-            Start new session
-          </Button>
-        </Alert>
-      )}
-      <Stack spacing={1} sx={{ minHeight: 240 }}>
-        {turns.map(turn => (
-          <Box
-            key={turn.id}
-            sx={{
-              p: 1.5,
-              borderRadius: 1,
-              bgcolor: turn.role === 'user' ? 'action.selected' : 'action.hover',
-            }}
-          >
-            <Typography variant="caption" color="text.secondary">
-              {turn.role}
-            </Typography>
-            <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
-              {turn.text}
-            </Typography>
-          </Box>
-        ))}
-      </Stack>
-      <Stack direction="row" spacing={1}>
-        <TextField
-          value={input}
-          onChange={event => setInput(event.target.value)}
-          placeholder="Message the agent"
-          fullWidth
-          disabled={access !== 'chat' || busy}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <Button
-          variant="contained"
-          onClick={() => void send()}
-          disabled={access !== 'chat' || busy}
-        >
-          Send
-        </Button>
-        <Button onClick={() => abortRef.current?.abort()} disabled={!busy}>
-          Cancel
-        </Button>
-      </Stack>
     </Stack>
   );
 }
