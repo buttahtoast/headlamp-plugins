@@ -1,16 +1,7 @@
 import { Utils } from '@kinvolk/headlamp-plugin/lib';
 import { SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import { useCluster } from '@kinvolk/headlamp-plugin/lib/k8s';
-import {
-  Alert,
-  Autocomplete,
-  Box,
-  Button,
-  LinearProgress,
-  Stack,
-  TextField,
-  Typography,
-} from '@mui/material';
+import { Alert, Autocomplete, Box, Button, LinearProgress, TextField } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useHistory, useLocation } from 'react-router-dom';
@@ -225,29 +216,20 @@ function ChatPage({ cluster }: { cluster: string }) {
           The subresources.kagent.dev/v1alpha3 APIService is not installed in this cluster.
         </Alert>
       )}
-      <Stack spacing={1.25}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ sm: 'center' }}>
-          <Autocomplete
-            sx={{ minWidth: 280, flex: 1 }}
-            options={agents}
-            value={chosen || null}
-            onChange={(_event, value) => selectAgent(value)}
-            getOptionLabel={item => agentKey(item)}
-            isOptionEqualToValue={(left, right) => agentKey(left) === agentKey(right)}
-            renderInput={params => <TextField {...params} label="Agent" size="small" />}
-            noOptionsText="No Agents found in the accessible namespaces."
-          />
-          {chosen && (
-            <Typography variant="body2" color="text.secondary">
-              {chosen.metadata.namespace}/{chosen.metadata.name}
-            </Typography>
-          )}
-        </Stack>
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          height: 'calc(100vh - 132px)',
+          minHeight: 0,
+          overflow: 'hidden',
+        }}
+      >
         {!loading && !agents.length && (
           <Alert severity="info">No Agents are available to chat with in this cluster.</Alert>
         )}
         {chosen && (
-          <Box>
+          <Box sx={{ flex: 1, minHeight: 0 }}>
             <AgentChat
               key={agentKey(chosen)}
               item={chosen}
@@ -255,6 +237,17 @@ function ChatPage({ cluster }: { cluster: string }) {
               client={runtimeClient(cluster, chosen)}
               fullPage
               initialSessionId={querySession || undefined}
+              headerStart={
+                <Autocomplete
+                  options={agents}
+                  value={chosen || null}
+                  onChange={(_event, value) => selectAgent(value)}
+                  getOptionLabel={item => agentKey(item)}
+                  isOptionEqualToValue={(left, right) => agentKey(left) === agentKey(right)}
+                  renderInput={params => <TextField {...params} label="Agent" size="small" />}
+                  noOptionsText="No Agents found in the accessible namespaces."
+                />
+              }
               onSessionChange={sessionId => {
                 history.replace(
                   chatPageHref(cluster, chosen.metadata.namespace, chosen.metadata.name, sessionId)
@@ -263,7 +256,7 @@ function ChatPage({ cluster }: { cluster: string }) {
             />
           </Box>
         )}
-      </Stack>
+      </Box>
     </SectionBox>
   );
 }
