@@ -112,4 +112,4 @@ node scripts/same-origin-proxy.mjs
 
 ## Demo
 
-The `demo/` directory contains screenshots and a full walkthrough recorded against stock Headlamp v0.46, a kind cluster with the kagent 1.0.3 CRDs, and the `subresources.kagent.dev/v1alpha3` APIService.
+The `demo/` directory contains screenshots and a full walkthrough recorded against stock Headlamp v0.46, a kind cluster with the kagent 1.0.3 CRDs, and the `subresources.kagent.dev/v1alpha3` APIService. `kagent_chat_page_walkthrough.mp4` shows the dedicated Chat page, session names, and Agent Chat tab handoff.

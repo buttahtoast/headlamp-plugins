@@ -99,7 +99,7 @@ function ChatPage({ cluster }: { cluster: string }) {
       setAgents(
         result.items.slice().sort((left, right) => agentKey(left).localeCompare(agentKey(right)))
       );
-      setErrors(result.errors);
+      setErrors(result.errors.filter(error => !/\b403\b|forbidden/i.test(error)));
       setLoading(false);
     }
     void load();
