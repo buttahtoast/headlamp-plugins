@@ -1,7 +1,7 @@
 import { Utils } from '@kinvolk/headlamp-plugin/lib';
-import { SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import { Loader, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import { useCluster } from '@kinvolk/headlamp-plugin/lib/k8s';
-import { Alert, Autocomplete, Box, Button, LinearProgress, TextField } from '@mui/material';
+import { Alert, Autocomplete, Box, Button, TextField } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useHistory, useLocation } from 'react-router-dom';
@@ -200,7 +200,7 @@ function ChatPage({ cluster }: { cluster: string }) {
         ].filter(Boolean),
       }}
     >
-      {loading && <LinearProgress />}
+      {loading && <Loader title="Loading Agents" />}
       {notes.map(note => (
         <Alert key={note} severity="info" sx={{ mb: 1 }}>
           {note}
