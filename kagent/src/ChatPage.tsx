@@ -15,7 +15,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useHistory, useLocation } from 'react-router-dom';
 import { allowed, discoverAccessibleNamespaces, listResources, resourcePermissions } from './api';
-import { chatPagePath, readChatSession, readLastChatAgent, writeLastChatAgent } from './chat';
+import {
+  chatPageHref,
+  clusterRoutePath,
+  readChatSession,
+  readLastChatAgent,
+  writeLastChatAgent,
+} from './chat';
 import { AgentChat } from './ChatPanel';
 import { Manifest, resources, SUBRESOURCES_GROUP } from './model';
 import { currentProxyBase, currentRuntimeMode } from './settings';
@@ -125,7 +131,7 @@ function ChatPage({ cluster }: { cluster: string }) {
       querySession ||
       readChatSession(cluster, chosen.metadata.namespace, chosen.metadata.name) ||
       undefined;
-    const next = chatPagePath(chosen.metadata.namespace, chosen.metadata.name, session);
+    const next = chatPageHref(cluster, chosen.metadata.namespace, chosen.metadata.name, session);
     if (`${location.pathname}${location.search}` !== next) {
       history.replace(next);
     }
@@ -177,7 +183,7 @@ function ChatPage({ cluster }: { cluster: string }) {
     if (!item?.metadata.namespace) return;
     writeLastChatAgent(cluster, item.metadata.namespace, item.metadata.name);
     const session = readChatSession(cluster, item.metadata.namespace, item.metadata.name);
-    history.push(chatPagePath(item.metadata.namespace, item.metadata.name, session));
+    history.push(chatPageHref(cluster, item.metadata.namespace, item.metadata.name, session));
   }
 
   return (
@@ -189,7 +195,12 @@ function ChatPage({ cluster }: { cluster: string }) {
             <Button
               key="agent"
               onClick={() =>
-                history.push(`/kagent/agents/${chosen.metadata.namespace}/${chosen.metadata.name}`)
+                history.push(
+                  clusterRoutePath(
+                    cluster,
+                    `/kagent/agents/${chosen.metadata.namespace}/${chosen.metadata.name}`
+                  )
+                )
               }
             >
               Open Agent
@@ -246,7 +257,7 @@ function ChatPage({ cluster }: { cluster: string }) {
               initialSessionId={querySession || undefined}
               onSessionChange={sessionId => {
                 history.replace(
-                  chatPagePath(chosen.metadata.namespace, chosen.metadata.name, sessionId)
+                  chatPageHref(cluster, chosen.metadata.namespace, chosen.metadata.name, sessionId)
                 );
               }}
             />

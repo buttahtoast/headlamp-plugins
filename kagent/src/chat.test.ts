@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyChatEvents,
+  chatPageHref,
   chatPagePath,
   chatSessionKey,
   clearChatSession,
+  clusterRoutePath,
   conversationContextId,
   finishConversationTurn,
   interpretA2APayload,
@@ -57,6 +59,12 @@ describe('task status mapping', () => {
     expect(readLastChatAgent('kind-kagent')).toEqual({ namespace: 'kagent', name: 'assistant' });
     expect(chatPagePath('kagent', 'assistant', '11111111-1111-4111-8111-111111111111')).toBe(
       '/kagent/chat?namespace=kagent&name=assistant&session=11111111-1111-4111-8111-111111111111'
+    );
+    expect(clusterRoutePath('kind-kagent', '/kagent/chat')).toBe('/c/kind-kagent/kagent/chat');
+    expect(
+      chatPageHref('kind-kagent', 'kagent', 'assistant', '11111111-1111-4111-8111-111111111111')
+    ).toBe(
+      '/c/kind-kagent/kagent/chat?namespace=kagent&name=assistant&session=11111111-1111-4111-8111-111111111111'
     );
   });
 });
