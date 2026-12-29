@@ -34,6 +34,9 @@ describe('subresources URL building', () => {
     expect(runtimeCallUrl(client, services.sessions, 'ListSessions')).toBe(
       `${prefix}/sessions?method=ListSessions`
     );
+    expect(runtimeCallUrl(client, services.sessions, 'UpdateSessionName')).toBe(
+      `${prefix}/sessions?method=UpdateSessionName`
+    );
     expect(runtimeCallUrl(client, services.tasks, 'ListTasks')).toBe(
       `${prefix}/tasks?method=ListTasks`
     );

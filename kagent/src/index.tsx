@@ -3,6 +3,7 @@ import {
   registerRoute,
   registerSidebarEntry,
 } from '@kinvolk/headlamp-plugin/lib';
+import { KagentChatPage } from './ChatPage';
 import { resources } from './model';
 import { KagentSettingsForm } from './settings';
 import { KagentPage } from './ui';
@@ -29,6 +30,22 @@ registerRoute({
   sidebar: 'kagent-overview',
   exact: true,
   component: () => <KagentPage view="overview" />,
+});
+
+registerSidebarEntry({
+  parent: 'kagent',
+  name: 'kagent-chat',
+  label: 'Chat',
+  url: '/kagent/chat',
+  icon: 'mdi:chat-outline',
+});
+
+registerRoute({
+  path: '/kagent/chat',
+  name: 'kagent-chat',
+  sidebar: 'kagent-chat',
+  exact: true,
+  component: () => <KagentChatPage />,
 });
 
 for (const descriptor of Object.values(resources)) {

@@ -12,6 +12,15 @@ const sessions = [
     updatedAt: '2026-12-29T08:00:00Z',
     agent: { ref: { namespace: 'kagent', name: 'assistant' } },
   },
+  {
+    id: '55555555-5555-4555-8555-555555555555',
+    name: '',
+    creator: 'admin@kagent.dev',
+    state: 'RUNTIME_STATE_READY',
+    createdAt: '2026-12-29T09:15:00Z',
+    updatedAt: '2026-12-29T09:15:00Z',
+    agent: { ref: { namespace: 'kagent', name: 'assistant' } },
+  },
 ];
 const tasks = {
   '11111111-1111-4111-8111-111111111111': [
@@ -222,6 +231,14 @@ function connect(pathname, body) {
   }
   if (service === 'kagent.api.v1.SessionService' && method === 'GetSession') {
     return { session: sessions.find(item => item.id === body.sessionId) || sessions[0] };
+  }
+  if (service === 'kagent.api.v1.SessionService' && method === 'UpdateSessionName') {
+    const sessionId = body.sessionId || body.session_id;
+    const session = sessions.find(item => item.id === sessionId);
+    if (!session) return undefined;
+    session.name = typeof body.name === 'string' ? body.name : '';
+    session.updatedAt = new Date().toISOString();
+    return { session };
   }
   if (service === 'kagent.runtime.v1.TaskStoreService') {
     return { actorOnly: true };
