@@ -1,3 +1,15 @@
+import { vi } from 'vitest';
+
+vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
+  Utils: {
+    getClusterPrefixedPath(path?: string | null) {
+      const baseClusterPath = '/c/:cluster';
+      if (!path) return baseClusterPath;
+      return `${baseClusterPath}${path[0] === '/' ? '' : '/'}${path}`;
+    },
+  },
+}));
+
 const store = new Map<string, string>();
 
 const localStorageMock: Storage = {

@@ -67,6 +67,23 @@ describe('task status mapping', () => {
       '/c/kind-kagent/kagent/chat?namespace=kagent&name=assistant&session=11111111-1111-4111-8111-111111111111'
     );
   });
+
+  it('keeps @ and other cluster-name characters in Headlamp cluster routes', () => {
+    const cluster = 'user@example.com@cluster-a';
+    expect(clusterRoutePath(cluster, '/kagent/chat')).toBe(
+      '/c/user@example.com@cluster-a/kagent/chat'
+    );
+    expect(clusterRoutePath(cluster, '/kagent/chat')).not.toContain('%40');
+    expect(chatPageHref(cluster, 'team-a', 'assistant')).toBe(
+      '/c/user@example.com@cluster-a/kagent/chat?namespace=team-a&name=assistant'
+    );
+    expect(clusterRoutePath(cluster, '/kagent/agents/team-a/assistant')).toBe(
+      '/c/user@example.com@cluster-a/kagent/agents/team-a/assistant'
+    );
+    expect(clusterRoutePath(cluster, '/c/user%40example.com%40cluster-a/kagent/chat')).toBe(
+      '/c/user@example.com@cluster-a/kagent/chat'
+    );
+  });
 });
 
 describe('A2A event interpretation', () => {

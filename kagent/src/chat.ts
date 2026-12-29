@@ -1,3 +1,6 @@
+import { Utils } from '@kinvolk/headlamp-plugin/lib';
+import { generatePath } from 'react-router-dom';
+
 export type TaskStatusLabel =
   | 'Submitted'
   | 'Working'
@@ -177,10 +180,27 @@ export function chatPagePath(namespace?: string, name?: string, sessionId?: stri
   return query ? `/kagent/chat?${query}` : '/kagent/chat';
 }
 
+function splitPathQuery(path: string) {
+  const index = path.indexOf('?');
+  if (index < 0) return { pathname: path, search: '' };
+  return { pathname: path.slice(0, index), search: path.slice(index) };
+}
+
+function stripClusterPrefix(pathname: string, cluster: string) {
+  const prefixes = [`/c/${cluster}`, `/c/${encodeURIComponent(cluster)}`];
+  for (const prefix of prefixes) {
+    if (pathname === prefix) return '/';
+    if (pathname.startsWith(`${prefix}/`)) return pathname.slice(prefix.length);
+  }
+  return pathname;
+}
+
+/** Build a Headlamp cluster URL without encoding the cluster name into the path. */
 export function clusterRoutePath(cluster: string, path: string) {
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  if (normalized.startsWith(`/c/${cluster}/`) || normalized === `/c/${cluster}`) return normalized;
-  return `/c/${encodeURIComponent(cluster)}${normalized}`;
+  const { pathname, search } = splitPathQuery(normalized);
+  const pluginPath = stripClusterPrefix(pathname, cluster);
+  return `${generatePath(Utils.getClusterPrefixedPath(pluginPath), { cluster })}${search}`;
 }
 
 export function chatPageHref(
