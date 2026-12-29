@@ -31,7 +31,13 @@ import {
   resourcePermissions,
   saveResource,
 } from './api';
-import { readAgentTab, readChatSession, writeAgentTab, writeChatSession } from './chat';
+import {
+  clusterRoutePath,
+  readAgentTab,
+  readChatSession,
+  writeAgentTab,
+  writeChatSession,
+} from './chat';
 import { AgentChat, openDedicatedChatPage } from './ChatPanel';
 import { connectCall, services } from './connect';
 import { decodeCreator, looksLikeHash, readyDisplay, shortenId, statusTone } from './display';
@@ -512,7 +518,7 @@ function DetailPage({ cluster, descriptor }: { cluster: string; descriptor: Reso
           namespace={descriptor.namespaced ? params.namespace : undefined}
           cluster={cluster}
           withEvents
-          backLink={`/c/${cluster}/kagent/${descriptor.id}`}
+          backLink={clusterRoutePath(cluster, `/kagent/${descriptor.id}`)}
           onResourceUpdate={resource => {
             if (resource) setItem(resource.jsonData as Manifest);
           }}
@@ -584,7 +590,7 @@ function AgentDetailView({
   const item = resource?.jsonData as Manifest | undefined;
   return (
     <Resource.PageGrid>
-      <BackLink to={`/c/${cluster}/kagent/${descriptor.id}`} />
+      <BackLink to={clusterRoutePath(cluster, `/kagent/${descriptor.id}`)} />
       <SectionHeader
         title={resource ? `${descriptor.kind}: ${resource.metadata.name}` : descriptor.kind}
         titleSideActions={
