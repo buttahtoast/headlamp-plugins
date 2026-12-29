@@ -27,34 +27,44 @@ import {
   CircularProgress,
   Collapse,
   IconButton,
+  List,
+  ListItemButton,
+  ListItemText,
   Stack,
   Typography,
 } from '@mui/material';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import remarkGfm from 'remark-gfm';
-import { AgentCard, fetchAgentCard, streamChat } from './a2a';
+import { AgentCard, fetchAgentCard, listSessionTasks, streamChat } from './a2a';
 import {
   applyChatEvents,
-  chatSessionKey,
+  clearChatSession,
   conversationContextId,
   ConversationTurn,
   finishConversationTurn,
+  readChatSession,
   startConversationTurn,
   statusColor,
   statusIsProminent,
   toolStatusLabel,
+  writeChatSession,
 } from './chat';
 import { highlightCode } from './codeHighlight';
+import { connectCall, services } from './connect';
 import { chatAccess, chatDeniedMessage, errorMessage, Manifest } from './model';
+import { conversationFromTasks } from './sessionHistory';
+import {
+  AgentSession,
+  sessionLabel,
+  sessionsFromResponse,
+  sessionTimeLabel,
+  shortSessionId,
+} from './sessionList';
 import { currentRuntimeMode } from './settings';
 import { conversationToThreadMessages, taskStatusFromMessage } from './threadMessages';
 import { RuntimeClient } from './transport';
 
 const THREAD_MAX_WIDTH = 720;
-
-function sessionKey(cluster: string, item: Manifest) {
-  return chatSessionKey(cluster, item.metadata.namespace!, item.metadata.name);
-}
 
 function appendText(message: AppendMessage) {
   return message.content
@@ -62,10 +72,6 @@ function appendText(message: AppendMessage) {
     .map(part => part.text)
     .join('')
     .trim();
-}
-
-function shortSessionId(contextId: string) {
-  return contextId.length > 12 ? `${contextId.slice(0, 8)}…` : contextId;
 }
 
 function AgentCardHeader({
@@ -510,6 +516,126 @@ function Composer({ gated }: { gated: boolean }) {
   );
 }
 
+async function listAgentSessions(client: RuntimeClient, signal?: AbortSignal) {
+  const sessions: AgentSession[] = [];
+  let pageToken = '';
+  for (let page = 0; page < 20; page += 1) {
+    const response = await connectCall<Record<string, unknown>>(
+      client,
+      client.token,
+      {
+        service: services.sessions,
+        method: 'ListSessions',
+        body: {
+          ...(client.mode === 'subresources'
+            ? {}
+            : { agent: { namespace: client.namespace, name: client.name } }),
+          ...(pageToken ? { page: { pageToken } } : {}),
+        },
+      },
+      signal
+    );
+    const listed = sessionsFromResponse(response);
+    sessions.push(...listed.sessions);
+    if (!listed.nextPageToken) return sessions;
+    if (listed.nextPageToken === pageToken) {
+      throw new Error('The kagent API repeated the same page of sessions.');
+    }
+    pageToken = listed.nextPageToken;
+  }
+  throw new Error('The kagent API offered too many pages of sessions.');
+}
+
+function SessionSidebar({
+  sessions,
+  activeId,
+  loading,
+  error,
+  onSelect,
+  onNewSession,
+}: {
+  sessions: AgentSession[];
+  activeId?: string;
+  loading: boolean;
+  error: string;
+  onSelect: (sessionId: string) => void;
+  onNewSession: () => void;
+}) {
+  return (
+    <Box
+      className="kagent-chat-sessions"
+      sx={{
+        width: 260,
+        flexShrink: 0,
+        border: 1,
+        borderColor: 'divider',
+        borderRadius: 1,
+        bgcolor: 'background.paper',
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0,
+      }}
+    >
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: 'divider' }}
+      >
+        <Typography variant="subtitle2" sx={{ flex: 1 }}>
+          Sessions
+        </Typography>
+        <Button size="small" onClick={onNewSession}>
+          New session
+        </Button>
+      </Stack>
+      {loading && (
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 1.5, py: 1 }}>
+          <CircularProgress size={14} />
+          <Typography variant="caption" color="text.secondary">
+            Loading sessions…
+          </Typography>
+        </Stack>
+      )}
+      {error && (
+        <Typography variant="caption" color="warning.main" sx={{ px: 1.5, py: 1 }}>
+          {error}
+        </Typography>
+      )}
+      <List dense disablePadding sx={{ overflowY: 'auto', flex: 1 }}>
+        {sessions.map(session => {
+          const selected = session.id === activeId || session.contextId === activeId;
+          const time = sessionTimeLabel(session);
+          return (
+            <ListItemButton
+              key={session.id}
+              selected={selected}
+              onClick={() => onSelect(session.contextId || session.id)}
+              sx={{
+                alignItems: 'flex-start',
+                borderLeft: 2,
+                borderColor: selected ? 'primary.main' : 'transparent',
+              }}
+            >
+              <ListItemText
+                primary={sessionLabel(session)}
+                secondary={time || shortSessionId(session.id)}
+                primaryTypographyProps={{ noWrap: true, fontWeight: selected ? 600 : 400 }}
+                secondaryTypographyProps={{ noWrap: true }}
+              />
+            </ListItemButton>
+          );
+        })}
+        {!loading && !sessions.length && (
+          <Typography variant="body2" color="text.secondary" sx={{ px: 1.5, py: 1.5 }}>
+            No sessions yet.
+          </Typography>
+        )}
+      </List>
+    </Box>
+  );
+}
+
 function AgentThread({
   gated,
   skills,
@@ -598,12 +724,19 @@ export function AgentChat({
   const [cardLoading, setCardLoading] = useState(true);
   const [conversation, setConversation] = useState<ConversationTurn[]>([]);
   const [busy, setBusy] = useState(false);
-  const [contextId, setContextId] = useState<string | undefined>(
-    () => sessionStorage.getItem(sessionKey(client.cluster, item)) || undefined
+  const [historyError, setHistoryError] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [sessions, setSessions] = useState<AgentSession[]>([]);
+  const [sessionsError, setSessionsError] = useState('');
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const [contextId, setContextId] = useState<string | undefined>(() =>
+    readChatSession(client.cluster, item.metadata.namespace!, item.metadata.name)
   );
   const abortRef = useRef<AbortController>();
   const contextRef = useRef(contextId);
   contextRef.current = contextId;
+  const skipHistoryRef = useRef(false);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -623,15 +756,107 @@ export function AgentChat({
     return () => abort.abort();
   }, [client.mode, client.cluster, client.namespace, client.name, client.proxyBase, client.token]);
 
+  useEffect(() => {
+    const abort = new AbortController();
+    setSessionsLoading(true);
+    listAgentSessions(client, abort.signal)
+      .then(next => {
+        if (abort.signal.aborted) return;
+        setSessions(next);
+        setSessionsError('');
+      })
+      .catch(error => {
+        if ((error as { name?: string }).name === 'AbortError' || abort.signal.aborted) return;
+        setSessions([]);
+        setSessionsError(errorMessage(error));
+      })
+      .finally(() => {
+        if (!abort.signal.aborted) setSessionsLoading(false);
+      });
+    return () => abort.abort();
+  }, [
+    client.mode,
+    client.cluster,
+    client.namespace,
+    client.name,
+    client.proxyBase,
+    client.token,
+    sessionRevision,
+  ]);
+
+  useEffect(() => {
+    if (!contextId) {
+      setConversation([]);
+      setHistoryError('');
+      setHistoryLoading(false);
+      return;
+    }
+    if (skipHistoryRef.current) {
+      skipHistoryRef.current = false;
+      return;
+    }
+    if (gated) {
+      setHistoryLoading(false);
+      return;
+    }
+    const abort = new AbortController();
+    setHistoryLoading(true);
+    setHistoryError('');
+    listSessionTasks({
+      client,
+      namespace: item.metadata.namespace!,
+      name: item.metadata.name,
+      contextId,
+      token: client.token,
+      signal: abort.signal,
+    })
+      .then(tasks => {
+        if (abort.signal.aborted) return;
+        setConversation(conversationFromTasks(tasks));
+      })
+      .catch(error => {
+        if ((error as { name?: string }).name === 'AbortError' || abort.signal.aborted) return;
+        setHistoryError(errorMessage(error));
+      })
+      .finally(() => {
+        if (!abort.signal.aborted) setHistoryLoading(false);
+      });
+    return () => abort.abort();
+  }, [
+    contextId,
+    client.mode,
+    client.cluster,
+    client.namespace,
+    client.name,
+    client.proxyBase,
+    client.token,
+    item.metadata.namespace,
+    item.metadata.name,
+    gated,
+  ]);
+
   function rememberContext(next?: string) {
     if (!next) return;
+    if (next !== contextRef.current) skipHistoryRef.current = true;
     setContextId(next);
-    sessionStorage.setItem(sessionKey(client.cluster, item), next);
+    writeChatSession(client.cluster, item.metadata.namespace!, item.metadata.name, next);
   }
 
   function startNewSession() {
-    sessionStorage.removeItem(sessionKey(client.cluster, item));
+    abortRef.current?.abort();
+    clearChatSession(client.cluster, item.metadata.namespace!, item.metadata.name);
     setContextId(undefined);
+    setConversation([]);
+    setHistoryError('');
+  }
+
+  function openSession(sessionId: string) {
+    if (!sessionId || sessionId === contextRef.current) return;
+    abortRef.current?.abort();
+    writeChatSession(client.cluster, item.metadata.namespace!, item.metadata.name, sessionId);
+    setConversation([]);
+    setHistoryError('');
+    setContextId(sessionId);
   }
 
   async function send(text: string) {
@@ -655,6 +880,7 @@ export function AgentChat({
         },
       });
       setConversation(current => finishConversationTurn(current, 'Completed'));
+      setSessionRevision(value => value + 1);
     } catch (error) {
       if ((error as { name?: string }).name === 'AbortError') {
         setConversation(current => finishConversationTurn(current, 'Canceled'));
@@ -673,7 +899,7 @@ export function AgentChat({
   const messages = useMemo(() => conversationToThreadMessages(conversation), [conversation]);
   const runtime = useExternalStoreRuntime({
     isRunning: busy,
-    isDisabled: gated,
+    isDisabled: gated || historyLoading,
     messages,
     convertMessage: message => message,
     onNew: async message => {
@@ -697,6 +923,15 @@ export function AgentChat({
         </Alert>
       )}
       {cardError && <Alert severity="warning">{cardError}</Alert>}
+      {historyError && <Alert severity="warning">{historyError}</Alert>}
+      {historyLoading && (
+        <Stack direction="row" spacing={1} alignItems="center">
+          <CircularProgress size={16} />
+          <Typography variant="body2" color="text.secondary">
+            Loading session history…
+          </Typography>
+        </Stack>
+      )}
       <AgentCardHeader
         card={card}
         fallbackName={item.metadata.name}
@@ -704,11 +939,21 @@ export function AgentChat({
         contextId={contextId}
         onNewSession={startNewSession}
       />
-      <Box sx={{ flex: 1, minHeight: 0 }}>
-        <AssistantRuntimeProvider runtime={runtime}>
-          <AgentThread gated={gated} skills={card?.skills || []} />
-        </AssistantRuntimeProvider>
-      </Box>
+      <Stack direction="row" spacing={1.25} sx={{ flex: 1, minHeight: 0 }}>
+        <SessionSidebar
+          sessions={sessions}
+          activeId={contextId}
+          loading={sessionsLoading}
+          error={sessionsError}
+          onSelect={openSession}
+          onNewSession={startNewSession}
+        />
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <AssistantRuntimeProvider runtime={runtime}>
+            <AgentThread gated={gated} skills={card?.skills || []} />
+          </AssistantRuntimeProvider>
+        </Box>
+      </Stack>
     </Stack>
   );
 }

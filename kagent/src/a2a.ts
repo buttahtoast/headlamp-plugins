@@ -1,5 +1,6 @@
 import { ChatEvent, interpretA2APayload } from './chat';
 import { RuntimeMode } from './model';
+import { HISTORY_PAGE_LIMIT, listTasksFromPayload } from './sessionHistory';
 import { readSseStream, SseEvent } from './sse';
 import {
   agentCardUrl as runtimeCardUrl,
@@ -146,6 +147,20 @@ export function streamingRequest(text: string, contextId?: string) {
   };
 }
 
+export function listTasksRequest(contextId: string, pageToken?: string) {
+  return {
+    jsonrpc: '2.0',
+    id: crypto.randomUUID(),
+    method: 'ListTasks',
+    params: {
+      contextId,
+      includeArtifacts: true,
+      pageSize: 50,
+      ...(pageToken ? { pageToken } : {}),
+    },
+  };
+}
+
 export function interpretA2AEvent(event: SseEvent): ChatTurn[] {
   if (!event.data || event.data === '[DONE]') return [];
   try {
@@ -194,4 +209,56 @@ export async function streamChat(options: {
   for await (const event of readSseStream(response.body, options.signal)) {
     options.onEvent(interpretA2AEvent(event), event);
   }
+}
+
+export async function listSessionTasks(options: {
+  client?: RuntimeClient;
+  base?: string;
+  namespace: string;
+  name: string;
+  contextId: string;
+  token?: string;
+  signal?: AbortSignal;
+}): Promise<unknown[]> {
+  const runtime = asClient(
+    options.client || options.base || '',
+    options.namespace,
+    options.name,
+    options.token
+  );
+  const tasks: unknown[] = [];
+  let pageToken = '';
+  for (let page = 0; page < HISTORY_PAGE_LIMIT; page += 1) {
+    const response = await kagentFetch(agentChatUrl(runtime), runtime.token, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'A2A-Version': A2A_VERSION,
+      },
+      body: JSON.stringify(listTasksRequest(options.contextId, pageToken || undefined)),
+      signal: options.signal,
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      throw new RuntimeHttpError(
+        response.status,
+        runtimeErrorMessage(response.status, text, runtime.mode)
+      );
+    }
+    let payload: unknown = {};
+    try {
+      payload = text ? JSON.parse(text) : {};
+    } catch {
+      throw new Error('The kagent API returned invalid session history JSON.');
+    }
+    const listed = listTasksFromPayload(payload);
+    tasks.push(...listed.tasks);
+    if (!listed.nextPageToken) return tasks;
+    if (listed.nextPageToken === pageToken) {
+      throw new Error('The kagent API repeated the same page of session history.');
+    }
+    pageToken = listed.nextPageToken;
+  }
+  throw new Error('The kagent API offered too many pages of session history.');
 }

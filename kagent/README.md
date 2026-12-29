@@ -16,12 +16,13 @@ This directory is independent of the other plugins in the repository. It targets
 - Agent chat over A2A through Headlamp’s cluster proxy:
   - `GET /clusters/{cluster}/apis/subresources.kagent.dev/v1alpha3/namespaces/{ns}/agents/{name}/card`
   - `POST /clusters/{cluster}/apis/subresources.kagent.dev/v1alpha3/namespaces/{ns}/agents/{name}/chat` with `SendStreamingMessage`
+  - The Chat tab lists the Agent's sessions in a left sidebar, newest first, and opens a session with its history when selected. Reopening a session loads its transcript with A2A `ListTasks` on the same `/chat` JSON-RPC endpoint (`includeArtifacts: true`), matching kagent 1.0.3. The active session id is kept in `localStorage` so Chat can restore it after leaving the tab, reloading, or restarting Headlamp.
   - `fetch()` + `ReadableStream` SSE parsing so `Authorization: Bearer` can be sent
   - Cancel in-flight streams with `AbortController`
   - Chat uses assistant-ui primitives for the thread, streaming composer, Markdown, and tool calls, driven by the existing A2A client. The layout follows assistant-ui's default Thread: a centered column, user bubbles, unboxed agent replies, and a rounded composer.
 - Runtime tabs using Connect JSON on the same agent path:
   - `POST .../sessions?method=<MethodName>` → `kagent.api.v1.SessionService`
-  - `POST .../tasks?method=<MethodName>` → `kagent.runtime.v1.TaskStoreService`
+  - Agent **Tasks** lists conversation tasks with A2A `ListTasks` on `/chat`. `kagent.runtime.v1.TaskStoreService` is actor-only in kagent 1.0.3 and is rejected by `subresources.kagent.dev/v1alpha3` v0.1.0.
   - `POST .../memories?method=<MethodName>` → `kagent.runtime.v1.MemoryService`
   - `POST .../scheduledruns?method=<MethodName>` → `kagent.api.v1.ScheduledRunService`
   - `POST .../sandboxes?method=<MethodName>` → `kagent.runtime.v1.SandboxService`

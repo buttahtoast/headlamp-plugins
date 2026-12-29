@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   applyChatEvents,
   chatSessionKey,
+  clearChatSession,
   conversationContextId,
   finishConversationTurn,
   interpretA2APayload,
   mapTaskStatus,
+  readAgentTab,
+  readChatSession,
   startConversationTurn,
   statusIsProminent,
   toolStatusLabel,
+  writeAgentTab,
+  writeChatSession,
 } from './chat';
 import { conversationToThreadMessages } from './threadMessages';
 
@@ -30,6 +35,18 @@ describe('task status mapping', () => {
     expect(chatSessionKey('kind-kagent', 'kagent', 'assistant')).toBe(
       'kagent-session:kind-kagent:kagent/assistant'
     );
+  });
+
+  it('persists the active chat session across remounts', () => {
+    writeChatSession('kind-kagent', 'kagent', 'assistant', 'session-1');
+    expect(readChatSession('kind-kagent', 'kagent', 'assistant')).toBe('session-1');
+    clearChatSession('kind-kagent', 'kagent', 'assistant');
+    expect(readChatSession('kind-kagent', 'kagent', 'assistant')).toBeUndefined();
+  });
+
+  it('persists the Agent tab so Chat can reopen after reload', () => {
+    writeAgentTab('kind-kagent', 'kagent', 'assistant', 'chat');
+    expect(readAgentTab('kind-kagent', 'kagent', 'assistant')).toBe('chat');
   });
 });
 
