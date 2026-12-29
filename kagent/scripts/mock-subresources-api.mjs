@@ -15,6 +15,18 @@ const sessions = [
     agent: { ref: { namespace: 'kagent', name: 'assistant' } },
   },
   {
+    id: '01a2c149-19ef-75f5-b546-ee36cd58375d',
+    name: 'Afternoon review',
+    creator: `${Buffer.from('trusted-proxy:https://auth.example.com/realms/demo').toString(
+      'base64url'
+    )}.${Buffer.from('user@example.com').toString('base64url')}`,
+    state: 'RUNTIME_STATE_READY',
+    contextId: '01a2c149-19ef-75f5-b546-ee36cd58375d',
+    createdAt: '2026-12-29T09:00:00Z',
+    updatedAt: '2026-12-29T09:00:00Z',
+    agent: { ref: { namespace: 'kagent', name: 'assistant' } },
+  },
+  {
     id: '55555555-5555-4555-8555-555555555555',
     name: '',
     creator: 'admin@kagent.dev',
@@ -52,6 +64,26 @@ const tasks = {
         {
           artifactId: 'reply',
           parts: [{ text: 'The assistant Agent is Ready and streaming is enabled.' }],
+        },
+      ],
+    },
+  ],
+  '01a2c149-19ef-75f5-b546-ee36cd58375d': [
+    {
+      id: 'task-afternoon-1',
+      contextId: '01a2c149-19ef-75f5-b546-ee36cd58375d',
+      status: { state: 'TASK_STATE_COMPLETED', timestamp: '2026-12-29T09:00:00Z' },
+      history: [
+        {
+          messageId: 'msg-user-afternoon',
+          role: 'ROLE_USER',
+          parts: [{ text: 'Explain status' }],
+        },
+      ],
+      artifacts: [
+        {
+          artifactId: 'reply',
+          parts: [{ text: 'Afternoon review: conditions report Ready.' }],
         },
       ],
     },

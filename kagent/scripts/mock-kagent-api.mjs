@@ -6,7 +6,9 @@ const sessions = [
   {
     id: '11111111-1111-4111-8111-111111111111',
     name: 'Morning check',
-    creator: 'admin@kagent.dev',
+    creator: `${Buffer.from('trusted-proxy:https://auth.example.com/realms/demo').toString(
+      'base64url'
+    )}.${Buffer.from('user@example.com').toString('base64url')}`,
     state: 'RUNTIME_STATE_READY',
     createdAt: '2026-12-29T08:00:00Z',
     updatedAt: '2026-12-29T08:00:00Z',

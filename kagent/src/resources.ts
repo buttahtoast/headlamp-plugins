@@ -60,3 +60,14 @@ export class SandboxConfig extends KubeObject<KagentObject> {
     return 'kagent-sandboxconfig';
   }
 }
+
+export const resourceClasses = {
+  agents: Agent,
+  agenttemplates: AgentTemplate,
+  harnesses: Harness,
+  modelconfigs: ModelConfig,
+  egresspolicies: EgressPolicy,
+  remotemcpservers: RemoteMCPServer,
+  workerpools: WorkerPool,
+  sandboxconfigs: SandboxConfig,
+} as const;

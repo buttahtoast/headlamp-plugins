@@ -9,7 +9,7 @@ This directory is independent of the other plugins in the repository. It targets
 - Sidebar section **kagent** with overview, a dedicated **Chat** page, plus list and detail pages for:
   - `Agent`, `AgentTemplate`, `Harness`, `ModelConfig`, `EgressPolicy`, `RemoteMCPServer` (`api.kagent.dev/v1alpha3`)
   - `WorkerPool`, `SandboxConfig` (`ate.dev/v1`)
-- Spec summaries, status conditions, YAML view, and YAML create/edit/delete when RBAC allows.
+- Spec summaries, status conditions, and Headlamp’s standard YAML view/edit/delete actions when RBAC allows. Detail pages use Headlamp’s details layout; managed fields stay in the YAML editor, not on the overview.
 - Harness detail shows `spec.kagent.memory` when long-term memory is configured.
 - Namespace listing respects Headlamp’s active namespace filter and queries whatever namespaces the signed-in user can access. Cluster-wide namespace `list` is not assumed.
 - Create/edit/delete controls for every CRD are gated only with `SelfSubjectAccessReview` (`authorization.k8s.io/v1`) in the target namespace. No resource kind is hardcoded as read-only.
@@ -29,7 +29,7 @@ This directory is independent of the other plugins in the repository. It targets
   - `POST .../scheduledruns?method=<MethodName>` → `kagent.api.v1.ScheduledRunService`
   - `POST .../sandboxes?method=<MethodName>` → `kagent.runtime.v1.SandboxService`
   - `POST .../checkpoints?method=<MethodName>` → `kagent.api.v1.CheckpointService`
-- Unavailable, 401, 403, and 404 runtime responses render inline instead of failing the page. If the `subresources.kagent.dev/v1alpha3` APIService is missing, Agent pages show an inline notice.
+- Runtime tables show readable states, shortened IDs with copy, and decoded creator identities when the value is encoded. Unavailable, 401, 403, and 404 runtime responses render inline instead of failing the page. If the `subresources.kagent.dev/v1alpha3` APIService is missing, Agent pages show an inline notice.
 
 ## Memory and sandboxes
 
@@ -112,4 +112,4 @@ node scripts/same-origin-proxy.mjs
 
 ## Demo
 
-The `demo/` directory contains screenshots and a full walkthrough recorded against stock Headlamp v0.46, a kind cluster with the kagent 1.0.3 CRDs, and the `subresources.kagent.dev/v1alpha3` APIService. `kagent_chat_page_walkthrough.mp4` shows the dedicated Chat page, session names, and Agent Chat tab handoff.
+The `demo/` directory contains screenshots and a full walkthrough recorded against stock Headlamp v0.46, a kind cluster with the kagent 1.0.3 CRDs, and the `subresources.kagent.dev/v1alpha3` APIService. List and detail pages follow Headlamp’s built-in resource views. YAML is opened from the standard view/edit action. `kagent_headlamp_kind_walkthrough.mp4` covers overview, Agent tabs, YAML, chat, session resume, the dedicated Chat page, runtime tabs, and tenant RBAC. `kagent_chat_page_walkthrough.mp4` shows the dedicated Chat page, session names, and Agent Chat tab handoff.

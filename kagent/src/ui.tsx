@@ -1,31 +1,32 @@
 import { Utils } from '@kinvolk/headlamp-plugin/lib';
-import { Link, SectionBox, SimpleTable } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import { useCluster } from '@kinvolk/headlamp-plugin/lib/k8s';
 import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  LinearProgress,
-  Stack,
-  Tab,
+  ActionButton,
+  BackLink,
+  DateLabel,
+  EditorDialog,
+  EmptyContent,
+  Link,
+  Loader,
+  NameValueTable,
+  ObjectEventList,
+  Resource,
+  ResourceListView,
+  SectionBox,
+  SectionHeader,
+  SimpleTable,
+  StatusLabel,
   Tabs,
-  TextField,
-} from '@mui/material';
-import { useEffect, useMemo, useRef, useState } from 'react';
+} from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import { useCluster } from '@kinvolk/headlamp-plugin/lib/k8s';
+import { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/cluster';
+import { Alert, Button, Stack, Tooltip, Typography } from '@mui/material';
+import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useHistory, useParams } from 'react-router-dom';
-import YAML from 'yaml';
 import { listSessionTasks } from './a2a';
 import {
   allowed,
-  deleteResource,
   discoverAccessibleNamespaces,
-  getObject,
   listResources,
   resourcePermissions,
   saveResource,
@@ -33,10 +34,11 @@ import {
 import { readAgentTab, readChatSession, writeAgentTab, writeChatSession } from './chat';
 import { AgentChat, openDedicatedChatPage } from './ChatPanel';
 import { connectCall, services } from './connect';
+import { decodeCreator, looksLikeHash, readyDisplay, shortenId, statusTone } from './display';
 import {
-  age,
   errorMessage,
   Manifest,
+  readyLabel,
   ResourceDescriptor,
   ResourceId,
   resources,
@@ -45,11 +47,13 @@ import {
   subresourcesUnavailableMessage,
   writeControlsAllowed,
 } from './model';
+import { resourceClasses } from './resources';
 import { currentProxyBase, currentRuntimeMode } from './settings';
 import { resolveClusterToken } from './token';
 import { probeSubresourcesApi, RuntimeClient } from './transport';
 
 type View = 'overview' | ResourceId;
+type KagentObject = InstanceType<(typeof resourceClasses)[ResourceId]>;
 
 function clusterToken(cluster: string) {
   return resolveClusterToken(cluster, name => Utils.auth.getToken(name));
@@ -74,6 +78,12 @@ function displayValue(value: unknown) {
   return JSON.stringify(value);
 }
 
+function asKubeObject(descriptor: ResourceDescriptor, item: Manifest, cluster: string) {
+  const object = new resourceClasses[descriptor.id](item as never) as KagentObject;
+  object.cluster = cluster;
+  return object;
+}
+
 function useSelectedNamespaces() {
   const namespaceSet = useSelector(
     ({ filter }: { filter?: { namespaces?: Set<string> | string[] } }) => filter?.namespaces
@@ -82,6 +92,98 @@ function useSelectedNamespaces() {
     if (!namespaceSet) return [];
     return [...namespaceSet].filter(Boolean).sort();
   }, [namespaceSet]);
+}
+
+function StatusText({ value }: { value?: string | null }) {
+  const label = readyDisplay(value);
+  return <StatusLabel status={statusTone(value) || statusTone(label)}>{label}</StatusLabel>;
+}
+
+function CopyableValue({ value, size = 12 }: { value?: string | null; size?: number }) {
+  if (!value) return <>—</>;
+  const shortened = looksLikeHash(value) || value.length > size + 4;
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
+      <Tooltip title={value}>
+        <Typography
+          component="span"
+          variant="body2"
+          sx={{ fontFamily: shortened ? 'monospace' : 'inherit' }}
+        >
+          {shortened ? shortenId(value, size) : value}
+        </Typography>
+      </Tooltip>
+      {shortened && (
+        <ActionButton
+          description="Copy"
+          icon="mdi:content-copy"
+          onClick={() => {
+            void navigator.clipboard?.writeText(value);
+          }}
+        />
+      )}
+    </Stack>
+  );
+}
+
+function CreatorValue({ value }: { value?: string | null }) {
+  const creator = decodeCreator(value);
+  if (creator.display === '—') return <>—</>;
+  return (
+    <Tooltip title={creator.detail || creator.display}>
+      <Typography component="span" variant="body2">
+        {creator.display}
+      </Typography>
+    </Tooltip>
+  );
+}
+
+function NamedLink({
+  descriptor,
+  name,
+  namespace,
+}: {
+  descriptor: ResourceDescriptor;
+  name?: string;
+  namespace?: string;
+}) {
+  if (!name) return <>—</>;
+  const params = descriptor.namespaced ? { namespace: namespace || '', name } : { name };
+  return (
+    <Link routeName={`kagent-${descriptor.kind.toLowerCase()}`} params={params}>
+      {name}
+    </Link>
+  );
+}
+
+function specValue(item: Manifest, label: string, value: string): ReactNode {
+  if (!value || value === '—') return '—';
+  if (label === 'Desired revision' || label === 'Successful revision' || looksLikeHash(value)) {
+    return <CopyableValue value={value} size={12} />;
+  }
+  const namespace = item.metadata.namespace;
+  if (item.kind === 'Agent' && label === 'Template' && value.startsWith('ref/')) {
+    return (
+      <NamedLink
+        descriptor={resources.agenttemplates}
+        name={value.slice(4)}
+        namespace={namespace}
+      />
+    );
+  }
+  if (item.kind === 'Agent' && label === 'Harness') {
+    return <NamedLink descriptor={resources.harnesses} name={value} namespace={namespace} />;
+  }
+  if (item.kind === 'AgentTemplate' && label === 'Model config') {
+    return <NamedLink descriptor={resources.modelconfigs} name={value} namespace={namespace} />;
+  }
+  if (item.kind === 'Harness' && label === 'Worker pool') {
+    return <NamedLink descriptor={resources.workerpools} name={value} namespace={namespace} />;
+  }
+  if (item.kind === 'Harness' && label === 'Memory model' && value !== 'disabled') {
+    return <NamedLink descriptor={resources.modelconfigs} name={value} namespace={namespace} />;
+  }
+  return value;
 }
 
 export function KagentPage({ view, detail }: { view: View; detail?: boolean }) {
@@ -99,8 +201,25 @@ export function KagentPage({ view, detail }: { view: View; detail?: boolean }) {
 }
 
 function Page({ cluster, view, detail }: { cluster: string; view: View; detail?: boolean }) {
-  const history = useHistory();
   const params = useParams<{ namespace?: string; name?: string }>();
+  const descriptor = view === 'overview' ? undefined : resources[view];
+
+  if (detail && descriptor && params.name) {
+    return <DetailPage cluster={cluster} descriptor={descriptor} />;
+  }
+
+  return <ListPage cluster={cluster} view={view} descriptor={descriptor} />;
+}
+
+function ListPage({
+  cluster,
+  view,
+  descriptor,
+}: {
+  cluster: string;
+  view: View;
+  descriptor?: ResourceDescriptor;
+}) {
   const [namespaces, setNamespaces] = useState<string[]>([]);
   const [notes, setNotes] = useState<string[]>([]);
   const [items, setItems] = useState<Manifest[]>([]);
@@ -108,10 +227,9 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
-  const [createYaml, setCreateYaml] = useState('');
+  const [createItem, setCreateItem] = useState<Manifest | null>(null);
   const [createError, setCreateError] = useState('');
   const [canCreate, setCanCreate] = useState(false);
-  const descriptor = view === 'overview' ? undefined : resources[view];
   const selected = useSelectedNamespaces();
 
   useEffect(() => {
@@ -131,19 +249,6 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
         if (abort.signal.aborted) return;
         setItems(results.flatMap(result => result.items));
         setErrors(results.flatMap(result => result.errors));
-      } else if (detail && params.name) {
-        try {
-          const object = await getObject(cluster, descriptor, params.name, params.namespace);
-          if (!abort.signal.aborted) {
-            setItems([object]);
-            setErrors([]);
-          }
-        } catch (error) {
-          if (!abort.signal.aborted) {
-            setItems([]);
-            setErrors([errorMessage(error)]);
-          }
-        }
       } else {
         const result = await listResources(
           cluster,
@@ -172,120 +277,131 @@ function Page({ cluster, view, detail }: { cluster: string; view: View; detail?:
       setCanCreate(false);
     }
     return () => abort.abort();
-  }, [cluster, view, detail, params.namespace, params.name, revision, descriptor, selected]);
+  }, [cluster, view, revision, descriptor, selected]);
 
-  if (detail && descriptor && params.name) {
-    return (
-      <DetailPage
-        cluster={cluster}
-        descriptor={descriptor}
-        item={items[0]}
-        error={errors[0]}
-        loading={loading}
-        onChanged={() => setRevision(value => value + 1)}
+  const kubeItems = useMemo(
+    () => (descriptor ? items.map(item => asKubeObject(descriptor, item, cluster)) : []),
+    [cluster, descriptor, items]
+  );
+
+  const createAction =
+    canCreate && descriptor ? (
+      <ActionButton
+        key="create"
+        description={`Create ${descriptor.kind}`}
+        icon="mdi:plus"
+        onClick={() => {
+          setCreateItem({
+            apiVersion: `${descriptor.group}/${descriptor.version}`,
+            kind: descriptor.kind,
+            metadata: {
+              name: '',
+              ...(descriptor.namespaced
+                ? { namespace: selected[0] || namespaces[0] || 'default' }
+                : {}),
+            },
+            spec: {},
+          });
+          setCreateError('');
+          setCreateOpen(true);
+        }}
       />
-    );
-  }
+    ) : null;
 
   return (
-    <SectionBox
-      title={descriptor ? descriptor.label : 'kagent'}
-      headerProps={{
-        titleSideActions: [
-          canCreate && descriptor && (
-            <Button
-              key="create"
-              onClick={() => {
-                setCreateYaml(
-                  YAML.stringify({
-                    apiVersion: `${descriptor.group}/${descriptor.version}`,
-                    kind: descriptor.kind,
-                    metadata: {
-                      name: '',
-                      ...(descriptor.namespaced
-                        ? { namespace: selected[0] || namespaces[0] || 'default' }
-                        : {}),
-                    },
-                    spec: {},
-                  })
-                );
-                setCreateError('');
-                setCreateOpen(true);
-              }}
-            >
-              Create
-            </Button>
-          ),
-          <Button key="refresh" onClick={() => setRevision(value => value + 1)}>
-            Refresh
-          </Button>,
-        ].filter(Boolean),
-      }}
-    >
-      {loading && <LinearProgress />}
+    <>
       {notes.map(note => (
         <Alert key={note} severity="info" sx={{ mb: 1 }}>
           {note}
         </Alert>
       ))}
-      {errors.map(error => (
-        <Alert key={error} severity="warning" sx={{ mb: 1 }}>
-          {error}
-        </Alert>
-      ))}
       {view === 'overview' ? (
-        <Overview items={items} />
+        <SectionBox title="kagent">
+          {loading && <Loader title="Loading kagent resources" />}
+          {errors.map(error => (
+            <Alert key={error} severity="warning" sx={{ mb: 1 }}>
+              {error}
+            </Alert>
+          ))}
+          <Overview items={items} />
+        </SectionBox>
       ) : (
         descriptor && (
-          <ResourceTable
-            descriptor={descriptor}
-            items={items}
-            onOpen={item =>
-              history.push(
-                descriptor.namespaced
-                  ? `/kagent/${descriptor.id}/${item.metadata.namespace}/${item.metadata.name}`
-                  : `/kagent/${descriptor.id}/${item.metadata.name}`
-              )
-            }
+          <ResourceListView
+            title={descriptor.label}
+            id={`kagent-${descriptor.id}`}
+            data={loading ? null : kubeItems}
+            errorMessage={errors[0] || null}
+            errors={undefined}
+            headerProps={{
+              noNamespaceFilter: !descriptor.namespaced,
+              titleSideActions: createAction ? [createAction] : [],
+            }}
+            columns={[
+              {
+                id: 'name',
+                label: 'Name',
+                getValue: (item: KagentObject) => item.metadata.name,
+                render: (item: KagentObject) => (
+                  <Link
+                    routeName={`kagent-${descriptor.kind.toLowerCase()}`}
+                    params={
+                      descriptor.namespaced
+                        ? {
+                            namespace: item.metadata.namespace!,
+                            name: item.metadata.name,
+                          }
+                        : { name: item.metadata.name }
+                    }
+                  >
+                    {item.metadata.name}
+                  </Link>
+                ),
+              },
+              ...(descriptor.namespaced ? (['namespace'] as const) : []),
+              {
+                id: 'summary',
+                label: descriptor.kind === 'Agent' ? 'Template' : 'Summary',
+                getValue: (item: KagentObject) => {
+                  const summary = specSummary(item.jsonData as Manifest)[0]?.value || '—';
+                  return summary.startsWith('ref/') ? summary.slice(4) : summary;
+                },
+              },
+              {
+                id: 'status',
+                label: 'Status',
+                getValue: (item: KagentObject) =>
+                  readyDisplay(readyLabel(item.jsonData as Manifest)),
+                render: (item: KagentObject) => (
+                  <StatusText value={readyLabel(item.jsonData as Manifest)} />
+                ),
+              },
+              'age',
+            ]}
           />
         )
       )}
-      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="md">
-        <DialogTitle>Create {descriptor?.kind}</DialogTitle>
-        <DialogContent>
-          {createError && (
-            <Alert severity="error" sx={{ mb: 1 }}>
-              {createError}
-            </Alert>
-          )}
-          <TextField
-            value={createYaml}
-            onChange={event => setCreateYaml(event.target.value)}
-            multiline
-            minRows={16}
-            fullWidth
-            sx={{ mt: 1 }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setCreateOpen(false)}>Cancel</Button>
-          <Button
-            onClick={async () => {
-              if (!descriptor) return;
-              try {
-                await saveResource(cluster, descriptor, YAML.parse(createYaml) as Manifest);
-                setCreateOpen(false);
-                setRevision(value => value + 1);
-              } catch (error) {
-                setCreateError(errorMessage(error));
-              }
-            }}
-          >
-            Create
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </SectionBox>
+      {createOpen && descriptor && (
+        <EditorDialog
+          open={createOpen}
+          item={createItem}
+          title={`Create ${descriptor.kind}`}
+          errorMessage={createError}
+          allowToHideManagedFields
+          onClose={() => setCreateOpen(false)}
+          onSave={async value => {
+            try {
+              const parsed = (Array.isArray(value) ? value[0] : value) as Manifest;
+              await saveResource(cluster, descriptor, parsed);
+              setCreateOpen(false);
+              setRevision(current => current + 1);
+            } catch (error) {
+              setCreateError(errorMessage(error));
+            }
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -294,123 +410,49 @@ function Overview({ items }: { items: Manifest[] }) {
     descriptor,
     count: items.filter(item => item.kind === descriptor.kind).length,
   }));
+  if (!counts.length) {
+    return <EmptyContent>No kagent resources found.</EmptyContent>;
+  }
   return (
     <SimpleTable
       columns={[
-        { label: 'Resource', getter: (row: (typeof counts)[number]) => row.descriptor.label },
+        {
+          label: 'Resource',
+          getter: (row: (typeof counts)[number]) => (
+            <Link routeName={`kagent-${row.descriptor.id}`}>{row.descriptor.label}</Link>
+          ),
+        },
         {
           label: 'API',
           getter: (row: (typeof counts)[number]) =>
             `${row.descriptor.group}/${row.descriptor.version}`,
         },
         { label: 'Count', getter: (row: (typeof counts)[number]) => row.count },
-        {
-          label: 'Access',
-          getter: () => 'Create, edit, and delete follow Kubernetes RBAC',
-        },
       ]}
       data={counts}
+      emptyMessage="No kagent resources found."
     />
   );
 }
 
-function ResourceTable({
-  descriptor,
-  items,
-  onOpen,
-}: {
-  descriptor: ResourceDescriptor;
-  items: Manifest[];
-  onOpen: (item: Manifest) => void;
-}) {
-  return (
-    <SimpleTable
-      columns={[
-        {
-          label: 'Name',
-          getter: (item: Manifest) => (
-            <Link
-              routeName={`kagent-${descriptor.kind.toLowerCase()}`}
-              params={
-                descriptor.namespaced
-                  ? { namespace: item.metadata.namespace!, name: item.metadata.name }
-                  : { name: item.metadata.name }
-              }
-            >
-              {item.metadata.name}
-            </Link>
-          ),
-        },
-        ...(descriptor.namespaced
-          ? [{ label: 'Namespace', getter: (item: Manifest) => item.metadata.namespace || '—' }]
-          : []),
-        {
-          label: 'Summary',
-          getter: (item: Manifest) => specSummary(item)[0]?.value || '—',
-        },
-        {
-          label: 'Status',
-          getter: (item: Manifest) => {
-            const summary = specSummary(item);
-            const status =
-              item.status?.conditions?.find(
-                (condition: { type: string }) => condition.type === 'Ready'
-              )?.status ||
-              item.status?.conditions?.find(
-                (condition: { type: string }) => condition.type === 'Accepted'
-              )?.status ||
-              summary[0]?.value ||
-              '—';
-            return <Chip size="small" variant="outlined" label={String(status)} />;
-          },
-        },
-        {
-          label: 'Age',
-          getter: (item: Manifest) => (
-            <Button size="small" onClick={() => onOpen(item)}>
-              {age(item.metadata.creationTimestamp)}
-            </Button>
-          ),
-        },
-      ]}
-      data={items}
-      emptyMessage={`No ${descriptor.label.toLowerCase()} found in the accessible namespaces.`}
-    />
-  );
-}
-
-function DetailPage({
-  cluster,
-  descriptor,
-  item,
-  error,
-  loading,
-  onChanged,
-}: {
-  cluster: string;
-  descriptor: ResourceDescriptor;
-  item?: Manifest;
-  error?: string;
-  loading: boolean;
-  onChanged: () => void;
-}) {
-  const history = useHistory();
-  const [tab, setTab] = useState('overview');
-  const tabRestored = useRef(false);
+function DetailPage({ cluster, descriptor }: { cluster: string; descriptor: ResourceDescriptor }) {
+  const params = useParams<{ namespace?: string; name?: string }>();
+  const [item, setItem] = useState<Manifest>();
   const [permissions, setPermissions] = useState<Record<string, boolean>>({});
-  const [yamlOpen, setYamlOpen] = useState(false);
-  const [yamlText, setYamlText] = useState('');
-  const [actionError, setActionError] = useState('');
   const [subresourcesAvailable, setSubresourcesAvailable] = useState(true);
-  const controls = writeControlsAllowed(permissions);
   const mode = currentRuntimeMode();
+  const ResourceClass = resourceClasses[descriptor.id];
+  const [agentResource, agentError] = ResourceClass.useGet(
+    params.name!,
+    descriptor.namespaced ? params.namespace : undefined,
+    { cluster }
+  );
 
   useEffect(() => {
-    if (tabRestored.current || descriptor.kind !== 'Agent' || !item?.metadata.namespace) return;
-    tabRestored.current = true;
-    const stored = readAgentTab(cluster, item.metadata.namespace, item.metadata.name);
-    if (stored) setTab(stored);
-  }, [cluster, descriptor.kind, item]);
+    if (descriptor.kind === 'Agent' && agentResource) {
+      setItem(agentResource.jsonData as Manifest);
+    }
+  }, [agentResource, descriptor.kind]);
 
   useEffect(() => {
     if (!item) return;
@@ -448,177 +490,230 @@ function DetailPage({
     }
   }, [cluster, descriptor, item, mode]);
 
-  if (loading) return <LinearProgress />;
-  if (error) return <Alert severity="error">{error}</Alert>;
-  if (!item) return <Alert severity="warning">Resource not found.</Alert>;
-
-  const yaml = YAML.stringify(item);
-
   return (
-    <SectionBox
-      title={`${descriptor.kind}: ${item.metadata.name}`}
-      headerProps={{
-        titleSideActions: [
-          controls.update && (
-            <Button
-              key="edit"
-              onClick={() => {
-                setYamlText(yaml);
-                setYamlOpen(true);
-              }}
-            >
-              Edit YAML
-            </Button>
-          ),
-          controls.delete && (
-            <Button
-              key="delete"
-              color="error"
-              onClick={async () => {
-                if (!window.confirm(`Delete ${item.metadata.name}?`)) return;
-                try {
-                  await deleteResource(cluster, descriptor, item);
-                  onChanged();
-                } catch (err) {
-                  setActionError(errorMessage(err));
-                }
-              }}
-            >
-              Delete
-            </Button>
-          ),
-        ].filter(Boolean),
-      }}
-    >
-      {actionError && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {actionError}
-        </Alert>
-      )}
+    <>
       {descriptor.kind === 'Agent' && mode === 'subresources' && !subresourcesAvailable && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           {subresourcesUnavailableMessage()}
         </Alert>
       )}
-      {descriptor.kind === 'Agent' && (
-        <Tabs
-          value={tab}
-          onChange={(_event, value) => {
-            setTab(value);
-            if (item.metadata.namespace) {
-              writeAgentTab(cluster, item.metadata.namespace, item.metadata.name, value);
-            }
-          }}
-          sx={{ mb: 2 }}
-        >
-          <Tab value="overview" label="Overview" />
-          <Tab value="chat" label="Chat" />
-          <Tab value="sessions" label="Sessions" />
-          <Tab value="tasks" label="Tasks" />
-          <Tab value="memory" label="Memory" />
-          <Tab value="schedules" label="Scheduled runs" />
-          <Tab value="sandboxes" label="Sandboxes" />
-          <Tab value="checkpoints" label="Checkpoints" />
-        </Tabs>
-      )}
-      {tab === 'overview' && <OverviewDetail item={item} yaml={yaml} />}
-      {descriptor.kind === 'Agent' && tab === 'chat' && (
-        <AgentChat
-          item={item}
+      {descriptor.kind === 'Agent' ? (
+        <AgentDetailView
+          cluster={cluster}
+          descriptor={descriptor}
+          resource={agentResource}
+          error={agentError}
           permissions={permissions}
-          client={runtimeClient(cluster, item)}
-          onOpenChatPage={() => {
-            if (!item.metadata.namespace) return;
-            history.push(
-              openDedicatedChatPage(
-                cluster,
-                item.metadata.namespace,
-                item.metadata.name,
-                readChatSession(cluster, item.metadata.namespace, item.metadata.name)
-              )
-            );
+        />
+      ) : (
+        <Resource.DetailsGrid
+          resourceType={ResourceClass}
+          name={params.name!}
+          namespace={descriptor.namespaced ? params.namespace : undefined}
+          cluster={cluster}
+          withEvents
+          backLink={`/c/${cluster}/kagent/${descriptor.id}`}
+          onResourceUpdate={resource => {
+            if (resource) setItem(resource.jsonData as Manifest);
+          }}
+          extraInfo={resource => {
+            if (!resource) return [];
+            const manifest = resource.jsonData as Manifest;
+            return [
+              {
+                name: 'Status',
+                value: <StatusText value={readyLabel(manifest)} />,
+              },
+              ...specSummary(manifest).map(row => ({
+                name: row.label,
+                value: specValue(manifest, row.label, row.value),
+              })),
+            ];
+          }}
+          extraSections={resource => {
+            if (!resource) return [];
+            const manifest = resource.jsonData as Manifest;
+            const sections: ReactNode[] = [];
+            if (manifest.status?.warnings?.length) {
+              sections.push(
+                <Alert key="warnings" severity="warning">
+                  {manifest.status.warnings.join(' ')}
+                </Alert>
+              );
+            }
+            if (manifest.status?.conditions?.length) {
+              sections.push(
+                <Resource.ConditionsSection key="conditions" resource={resource.jsonData} />
+              );
+            }
+            return sections;
           }}
         />
       )}
-      {descriptor.kind === 'Agent' && tab !== 'overview' && tab !== 'chat' && (
-        <RuntimePanel cluster={cluster} item={item} tab={tab} />
-      )}
-      <Dialog open={yamlOpen} onClose={() => setYamlOpen(false)} fullWidth maxWidth="md">
-        <DialogTitle>Edit {item.metadata.name}</DialogTitle>
-        <DialogContent>
-          <TextField
-            value={yamlText}
-            onChange={event => setYamlText(event.target.value)}
-            multiline
-            minRows={18}
-            fullWidth
-            sx={{ mt: 1, fontFamily: 'monospace' }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setYamlOpen(false)}>Cancel</Button>
-          <Button
-            onClick={async () => {
-              try {
-                const parsed = YAML.parse(yamlText) as Manifest;
-                await saveResource(cluster, descriptor, parsed, item);
-                setYamlOpen(false);
-                onChanged();
-              } catch (err) {
-                setActionError(errorMessage(err));
-              }
-            }}
-          >
-            Save
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </SectionBox>
+    </>
   );
 }
 
-function OverviewDetail({ item, yaml }: { item: Manifest; yaml: string }) {
+function extraInfoRows(resource: KubeObject) {
+  const manifest = resource.jsonData as Manifest;
+  return [
+    {
+      name: 'Status',
+      value: <StatusText value={readyLabel(manifest)} />,
+    },
+    ...specSummary(manifest).map(row => ({
+      name: row.label,
+      value: specValue(manifest, row.label, row.value),
+    })),
+  ];
+}
+
+function AgentDetailView({
+  cluster,
+  descriptor,
+  resource,
+  error,
+  permissions,
+}: {
+  cluster: string;
+  descriptor: ResourceDescriptor;
+  resource: KubeObject | null;
+  error: { toString(): string } | null;
+  permissions: Record<string, boolean>;
+}) {
+  const item = resource?.jsonData as Manifest | undefined;
   return (
-    <Stack spacing={2}>
-      <SimpleTable
-        columns={[
-          { label: 'Field', getter: (row: { label: string; value: string }) => row.label },
-          { label: 'Value', getter: (row: { label: string; value: string }) => row.value },
-        ]}
-        data={[
-          { label: 'Namespace', value: item.metadata.namespace || 'cluster' },
-          { label: 'Created', value: item.metadata.creationTimestamp || '—' },
-          ...specSummary(item),
-        ]}
+    <Resource.PageGrid>
+      <BackLink to={`/c/${cluster}/kagent/${descriptor.id}`} />
+      <SectionHeader
+        title={resource ? `${descriptor.kind}: ${resource.metadata.name}` : descriptor.kind}
+        titleSideActions={
+          resource ? [<Resource.CopyButton key="copy" text={resource.metadata.name} />] : []
+        }
+        actions={
+          resource
+            ? [
+                permissions.update ? (
+                  <Resource.EditButton key="edit" item={resource} />
+                ) : (
+                  <Resource.ViewButton key="view" item={resource} />
+                ),
+                permissions.delete ? <Resource.DeleteButton key="delete" item={resource} /> : null,
+              ]
+            : []
+        }
       />
-      {!!item.status?.conditions?.length && (
-        <SimpleTable
-          columns={[
-            { label: 'Condition', getter: (row: any) => row.type },
-            { label: 'Status', getter: (row: any) => row.status },
-            { label: 'Reason', getter: (row: any) => row.reason || '—' },
-            { label: 'Message', getter: (row: any) => row.message || '—' },
-          ]}
-          data={item.status.conditions}
-        />
+      {!resource && !error && <Loader title="Loading resource data" />}
+      {error && !resource && <Alert severity="error">{error.toString()}</Alert>}
+      {resource && item && (
+        <AgentTabs cluster={cluster} item={item} permissions={permissions} resource={resource} />
       )}
-      {!!item.status?.warnings?.length && (
-        <Alert severity="warning">{item.status.warnings.join(' ')}</Alert>
-      )}
-      <Box
-        component="pre"
-        sx={{
-          m: 0,
-          p: 2,
-          overflow: 'auto',
-          bgcolor: 'action.hover',
-          borderRadius: 1,
-          fontSize: 12,
-        }}
-      >
-        {yaml}
-      </Box>
-    </Stack>
+    </Resource.PageGrid>
+  );
+}
+
+const AGENT_TAB_IDS = [
+  'overview',
+  'chat',
+  'sessions',
+  'tasks',
+  'memory',
+  'schedules',
+  'sandboxes',
+  'checkpoints',
+] as const;
+
+function AgentTabs({
+  cluster,
+  item,
+  permissions,
+  resource,
+}: {
+  cluster: string;
+  item: Manifest;
+  permissions: Record<string, boolean>;
+  resource: KubeObject;
+}) {
+  const history = useHistory();
+  const storedTab = readAgentTab(cluster, item.metadata.namespace!, item.metadata.name);
+  const defaultIndex = Math.max(
+    0,
+    AGENT_TAB_IDS.indexOf((storedTab as (typeof AGENT_TAB_IDS)[number]) || 'overview')
+  );
+  return (
+    <Tabs
+      ariaLabel="Agent views"
+      defaultIndex={defaultIndex}
+      onTabChanged={index => {
+        const tab = AGENT_TAB_IDS[index];
+        if (tab) writeAgentTab(cluster, item.metadata.namespace!, item.metadata.name, tab);
+      }}
+      tabs={[
+        {
+          label: 'Overview',
+          component: (
+            <Stack spacing={2}>
+              <SectionBox>
+                <Resource.MetadataDisplay resource={resource} extraRows={extraInfoRows(resource)} />
+              </SectionBox>
+              {item.status?.warnings?.length ? (
+                <Alert severity="warning">{item.status.warnings.join(' ')}</Alert>
+              ) : null}
+              {item.status?.conditions?.length ? (
+                <Resource.ConditionsSection resource={resource.jsonData} />
+              ) : (
+                <EmptyContent>No conditions reported.</EmptyContent>
+              )}
+              <ObjectEventList object={resource} />
+            </Stack>
+          ),
+        },
+        {
+          label: 'Chat',
+          component: (
+            <AgentChat
+              item={item}
+              permissions={permissions}
+              client={runtimeClient(cluster, item)}
+              onOpenChatPage={() => {
+                history.push(
+                  openDedicatedChatPage(
+                    cluster,
+                    item.metadata.namespace!,
+                    item.metadata.name,
+                    readChatSession(cluster, item.metadata.namespace!, item.metadata.name)
+                  )
+                );
+              }}
+            />
+          ),
+        },
+        {
+          label: 'Sessions',
+          component: <RuntimePanel cluster={cluster} item={item} tab="sessions" />,
+        },
+        {
+          label: 'Tasks',
+          component: <RuntimePanel cluster={cluster} item={item} tab="tasks" />,
+        },
+        {
+          label: 'Memory',
+          component: <RuntimePanel cluster={cluster} item={item} tab="memory" />,
+        },
+        {
+          label: 'Scheduled runs',
+          component: <RuntimePanel cluster={cluster} item={item} tab="schedules" />,
+        },
+        {
+          label: 'Sandboxes',
+          component: <RuntimePanel cluster={cluster} item={item} tab="sandboxes" />,
+        },
+        {
+          label: 'Checkpoints',
+          component: <RuntimePanel cluster={cluster} item={item} tab="checkpoints" />,
+        },
+      ]}
+    />
   );
 }
 
@@ -627,7 +722,9 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
   const [detail, setDetail] = useState<any>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [sessionId, setSessionId] = useState('');
+  const [sessionId, setSessionId] = useState(
+    () => readChatSession(cluster, item.metadata.namespace!, item.metadata.name) || ''
+  );
   const history = useHistory();
   const client = runtimeClient(cluster, item);
   const agent = useMemo(
@@ -637,11 +734,17 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
   const scoped = client.mode === 'subresources';
 
   useEffect(() => {
+    const stored = readChatSession(cluster, agent.namespace!, agent.name);
+    if (stored) setSessionId(stored);
+  }, [agent, cluster]);
+
+  useEffect(() => {
     const abort = new AbortController();
     async function load() {
       setLoading(true);
       setError('');
       setDetail(undefined);
+      const activeSession = sessionId;
       try {
         if (tab === 'sessions') {
           const response = await connectCall<{ sessions?: any[] }>(
@@ -656,7 +759,7 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
           );
           setRows(response.sessions || []);
         } else if (tab === 'tasks') {
-          if (!sessionId) {
+          if (!activeSession) {
             setRows([]);
             setError('Select a session on the Sessions tab, then return here to list tasks.');
           } else {
@@ -664,7 +767,7 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
               client,
               namespace: agent.namespace!,
               name: agent.name,
-              contextId: sessionId,
+              contextId: activeSession,
               token: client.token,
               signal: abort.signal,
             });
@@ -705,14 +808,18 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
           );
           setRows(response.sandboxes || []);
         } else if (tab === 'checkpoints') {
-          if (!sessionId) {
+          if (!activeSession) {
             setRows([]);
             setError('Select a session on the Sessions tab to inspect checkpoints.');
           } else {
             const response = await connectCall<{ checkpoints?: any[] }>(
               client,
               client.token,
-              { service: services.checkpoints, method: 'ListCheckpoints', body: { sessionId } },
+              {
+                service: services.checkpoints,
+                method: 'ListCheckpoints',
+                body: { sessionId: activeSession },
+              },
               abort.signal
             );
             setRows(response.checkpoints || []);
@@ -741,78 +848,140 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
     scoped,
   ]);
 
-  useEffect(() => {
-    const stored = readChatSession(cluster, agent.namespace!, agent.name);
-    if (stored) setSessionId(stored);
-  }, [agent, cluster]);
+  const emptyMessage =
+    tab === 'sessions'
+      ? 'No sessions returned.'
+      : tab === 'tasks' || tab === 'checkpoints'
+      ? sessionId
+        ? 'No runtime records returned.'
+        : 'No session selected.'
+      : 'No runtime records returned.';
 
   return (
-    <Stack spacing={2}>
-      {loading && <LinearProgress />}
-      {error && <Alert severity="warning">{error}</Alert>}
-      {tab === 'sessions' && (
-        <SimpleTable
-          columns={[
-            { label: 'Session', getter: (row: any) => row.name || row.id },
-            { label: 'State', getter: (row: any) => row.state || '—' },
-            { label: 'Creator', getter: (row: any) => row.creator || '—' },
-            {
-              label: 'Resume',
-              getter: (row: any) => (
-                <Button
-                  size="small"
-                  onClick={() => {
-                    writeChatSession(cluster, agent.namespace!, agent.name, row.id);
-                    setSessionId(row.id);
-                    history.push(
-                      openDedicatedChatPage(cluster, agent.namespace!, agent.name, row.id)
-                    );
-                  }}
-                >
-                  Use in chat
-                </Button>
-              ),
-            },
-          ]}
-          data={rows}
-          emptyMessage="No sessions returned."
-        />
-      )}
-      {tab !== 'sessions' && (
-        <SimpleTable
-          columns={[
-            {
-              label: 'ID',
-              getter: (row: any) => (
-                <Button size="small" onClick={() => setDetail(row)}>
-                  {row.id || row.task?.id || 'inspect'}
-                </Button>
-              ),
-            },
-            {
-              label: 'Status',
-              getter: (row: any) =>
-                displayValue(
-                  row.state || row.task?.status?.state || row.status?.state || row.status
+    <SectionBox
+      title={
+        tab === 'sessions'
+          ? 'Sessions'
+          : tab === 'tasks'
+          ? 'Tasks'
+          : tab === 'memory'
+          ? 'Memory'
+          : tab === 'schedules'
+          ? 'Scheduled runs'
+          : tab === 'sandboxes'
+          ? 'Sandboxes'
+          : 'Checkpoints'
+      }
+    >
+      <Stack spacing={2}>
+        {loading && <Loader title="Loading runtime data" />}
+        {error && <Alert severity="warning">{error}</Alert>}
+        {tab === 'sessions' ? (
+          <SimpleTable
+            columns={[
+              {
+                label: 'Session',
+                getter: (row: any) => (
+                  <Stack spacing={0.25}>
+                    <Typography variant="body2">{row.name || 'Untitled session'}</Typography>
+                    <CopyableValue value={row.id} size={8} />
+                  </Stack>
                 ),
-            },
-            {
-              label: 'Summary',
-              getter: (row: any) =>
-                displayValue(
-                  row.content || row.config?.name || row.name || row.prompt || row.task?.id
+              },
+              {
+                label: 'State',
+                getter: (row: any) => <StatusText value={row.state} />,
+              },
+              {
+                label: 'Creator',
+                getter: (row: any) => <CreatorValue value={row.creator} />,
+              },
+              {
+                label: 'Resume',
+                getter: (row: any) => (
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      writeChatSession(cluster, agent.namespace!, agent.name, row.id);
+                      setSessionId(row.id);
+                      history.push(
+                        openDedicatedChatPage(cluster, agent.namespace!, agent.name, row.id)
+                      );
+                    }}
+                  >
+                    Use in chat
+                  </Button>
                 ),
-            },
-          ]}
-          data={rows}
-          emptyMessage="No runtime records returned."
-        />
-      )}
-      {detail && (
-        <Box component="pre" sx={{ p: 2, bgcolor: 'action.hover', overflow: 'auto', fontSize: 12 }}>
-          {JSON.stringify(detail, null, 2)}
-        </Box>
-      )}
-    </Stack>
+              },
+            ]}
+            data={rows}
+            emptyMessage={emptyMessage}
+          />
+        ) : (
+          <SimpleTable
+            columns={[
+              {
+                label: 'ID',
+                getter: (row: any) => (
+                  <Button
+                    size="small"
+                    onClick={() => setDetail(row)}
+                    sx={{ textTransform: 'none' }}
+                  >
+                    <CopyableValue value={row.id || row.task?.id} size={8} />
+                  </Button>
+                ),
+              },
+              {
+                label: 'Status',
+                getter: (row: any) => (
+                  <StatusText
+                    value={row.state || row.task?.status?.state || row.status?.state || row.status}
+                  />
+                ),
+              },
+              {
+                label: 'Summary',
+                getter: (row: any) =>
+                  displayValue(
+                    row.content ||
+                      row.config?.name ||
+                      row.name ||
+                      row.prompt ||
+                      row.history?.[0]?.parts?.[0]?.text ||
+                      row.task?.id
+                  ),
+              },
+              {
+                label: 'Updated',
+                getter: (row: any) =>
+                  row.updatedAt || row.updateTime || row.lastAccessTime ? (
+                    <DateLabel date={row.updatedAt || row.updateTime || row.lastAccessTime} />
+                  ) : (
+                    '—'
+                  ),
+              },
+            ]}
+            data={rows}
+            emptyMessage={emptyMessage}
+          />
+        )}
+        {detail && (
+          <SectionBox title="Record">
+            <NameValueTable
+              rows={Object.entries(detail).map(([name, value]) => ({
+                name,
+                value:
+                  typeof value === 'string' && (looksLikeHash(value) || value.length > 24) ? (
+                    <CopyableValue value={value} />
+                  ) : (
+                    displayValue(value)
+                  ),
+              }))}
+            />
+          </SectionBox>
+        )}
+      </Stack>
+    </SectionBox>
   );
 }
