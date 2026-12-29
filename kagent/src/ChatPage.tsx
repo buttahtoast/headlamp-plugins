@@ -220,9 +220,10 @@ function ChatPage({ cluster }: { cluster: string }) {
         sx={{
           display: 'flex',
           flexDirection: 'column',
-          height: 'calc(100vh - 132px)',
+          height: 'calc(100vh - 152px)',
           minHeight: 0,
           overflow: 'hidden',
+          pb: 1,
         }}
       >
         {!loading && !agents.length && (
