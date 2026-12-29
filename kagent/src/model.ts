@@ -331,6 +331,24 @@ export function chatAccess(permissions: {
   return 'denied' as const;
 }
 
+export function sessionRenameAccess(permissions: {
+  update?: boolean;
+  sessionsCreate?: boolean;
+  mode?: RuntimeMode;
+}) {
+  const mode = permissions.mode || DEFAULT_RUNTIME_MODE;
+  if (permissions.update !== true) return false;
+  if (mode === 'proxy') return true;
+  return permissions.sessionsCreate === true;
+}
+
+export function sessionRenameDeniedMessage(namespace: string | undefined, mode: RuntimeMode) {
+  if (mode === 'proxy') {
+    return `Renaming a session requires update permission on agents.api.kagent.dev in ${namespace}.`;
+  }
+  return `Renaming a session requires update permission on agents.api.kagent.dev and create permission on agents/sessions.subresources.kagent.dev in ${namespace}.`;
+}
+
 export function chatDeniedMessage(namespace: string | undefined, mode: RuntimeMode) {
   if (mode === 'proxy') {
     return `Chat requires update permission on agents.api.kagent.dev in ${namespace}. You can still inspect this Agent`;

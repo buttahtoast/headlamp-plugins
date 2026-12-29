@@ -31,7 +31,7 @@ import {
   saveResource,
 } from './api';
 import { readAgentTab, readChatSession, writeAgentTab, writeChatSession } from './chat';
-import { AgentChat } from './ChatPanel';
+import { AgentChat, openDedicatedChatPage } from './ChatPanel';
 import { connectCall, services } from './connect';
 import {
   age,
@@ -394,6 +394,7 @@ function DetailPage({
   loading: boolean;
   onChanged: () => void;
 }) {
+  const history = useHistory();
   const [tab, setTab] = useState('overview');
   const tabRestored = useRef(false);
   const [permissions, setPermissions] = useState<Record<string, boolean>>({});
@@ -425,7 +426,17 @@ function DetailPage({
                 name: item.metadata.name,
               })
             : true;
-        setPermissions({ ...result, chatCreate });
+        const sessionsCreate =
+          mode === 'subresources'
+            ? await allowed(cluster, {
+                group: SUBRESOURCES_GROUP,
+                resource: 'agents/sessions',
+                verb: 'create',
+                namespace: item.metadata.namespace,
+                name: item.metadata.name,
+              })
+            : true;
+        setPermissions({ ...result, chatCreate, sessionsCreate });
       }
     );
     if (descriptor.kind === 'Agent' && mode === 'subresources') {
@@ -512,20 +523,25 @@ function DetailPage({
       )}
       {tab === 'overview' && <OverviewDetail item={item} yaml={yaml} />}
       {descriptor.kind === 'Agent' && tab === 'chat' && (
-        <AgentChat item={item} permissions={permissions} client={runtimeClient(cluster, item)} />
-      )}
-      {descriptor.kind === 'Agent' && tab !== 'overview' && tab !== 'chat' && (
-        <RuntimePanel
-          cluster={cluster}
+        <AgentChat
           item={item}
-          tab={tab}
-          onResumeSession={() => {
-            setTab('chat');
-            if (item.metadata.namespace) {
-              writeAgentTab(cluster, item.metadata.namespace, item.metadata.name, 'chat');
-            }
+          permissions={permissions}
+          client={runtimeClient(cluster, item)}
+          onOpenChatPage={() => {
+            if (!item.metadata.namespace) return;
+            history.push(
+              openDedicatedChatPage(
+                cluster,
+                item.metadata.namespace,
+                item.metadata.name,
+                readChatSession(cluster, item.metadata.namespace, item.metadata.name)
+              )
+            );
           }}
         />
+      )}
+      {descriptor.kind === 'Agent' && tab !== 'overview' && tab !== 'chat' && (
+        <RuntimePanel cluster={cluster} item={item} tab={tab} />
       )}
       <Dialog open={yamlOpen} onClose={() => setYamlOpen(false)} fullWidth maxWidth="md">
         <DialogTitle>Edit {item.metadata.name}</DialogTitle>
@@ -606,22 +622,13 @@ function OverviewDetail({ item, yaml }: { item: Manifest; yaml: string }) {
   );
 }
 
-function RuntimePanel({
-  cluster,
-  item,
-  tab,
-  onResumeSession,
-}: {
-  cluster: string;
-  item: Manifest;
-  tab: string;
-  onResumeSession?: () => void;
-}) {
+function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest; tab: string }) {
   const [rows, setRows] = useState<any[]>([]);
   const [detail, setDetail] = useState<any>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [sessionId, setSessionId] = useState('');
+  const history = useHistory();
   const client = runtimeClient(cluster, item);
   const agent = useMemo(
     () => ({ namespace: item.metadata.namespace, name: item.metadata.name }),
@@ -757,7 +764,9 @@ function RuntimePanel({
                   onClick={() => {
                     writeChatSession(cluster, agent.namespace!, agent.name, row.id);
                     setSessionId(row.id);
-                    onResumeSession?.();
+                    history.push(
+                      openDedicatedChatPage(cluster, agent.namespace!, agent.name, row.id)
+                    );
                   }}
                 >
                   Use in chat

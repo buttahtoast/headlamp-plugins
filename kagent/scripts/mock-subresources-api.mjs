@@ -14,6 +14,26 @@ const sessions = [
     updatedAt: '2026-12-29T08:00:00Z',
     agent: { ref: { namespace: 'kagent', name: 'assistant' } },
   },
+  {
+    id: '55555555-5555-4555-8555-555555555555',
+    name: '',
+    creator: 'admin@kagent.dev',
+    state: 'RUNTIME_STATE_READY',
+    contextId: '55555555-5555-4555-8555-555555555555',
+    createdAt: '2026-12-29T09:15:00Z',
+    updatedAt: '2026-12-29T09:15:00Z',
+    agent: { ref: { namespace: 'kagent', name: 'assistant' } },
+  },
+  {
+    id: '66666666-6666-4666-8666-666666666666',
+    name: 'Tenant standup',
+    creator: 'admin@kagent.dev',
+    state: 'RUNTIME_STATE_READY',
+    contextId: '66666666-6666-4666-8666-666666666666',
+    createdAt: '2026-12-29T07:30:00Z',
+    updatedAt: '2026-12-29T07:30:00Z',
+    agent: { ref: { namespace: 'team-a', name: 'tenant-assistant' } },
+  },
 ];
 const tasks = {
   '11111111-1111-4111-8111-111111111111': [
@@ -32,6 +52,46 @@ const tasks = {
         {
           artifactId: 'reply',
           parts: [{ text: 'The assistant Agent is Ready and streaming is enabled.' }],
+        },
+      ],
+    },
+  ],
+  '55555555-5555-4555-8555-555555555555': [
+    {
+      id: 'task-unnamed-1',
+      contextId: '55555555-5555-4555-8555-555555555555',
+      status: { state: 'TASK_STATE_COMPLETED', timestamp: '2026-12-29T09:15:00Z' },
+      history: [
+        {
+          messageId: 'msg-user-unnamed',
+          role: 'ROLE_USER',
+          parts: [{ text: 'List pods in this namespace' }],
+        },
+      ],
+      artifacts: [
+        {
+          artifactId: 'reply',
+          parts: [{ text: 'The kagent namespace currently has the assistant Agent.' }],
+        },
+      ],
+    },
+  ],
+  '66666666-6666-4666-8666-666666666666': [
+    {
+      id: 'task-tenant-1',
+      contextId: '66666666-6666-4666-8666-666666666666',
+      status: { state: 'TASK_STATE_COMPLETED', timestamp: '2026-12-29T07:30:00Z' },
+      history: [
+        {
+          messageId: 'msg-user-tenant',
+          role: 'ROLE_USER',
+          parts: [{ text: 'What can this tenant agent do?' }],
+        },
+      ],
+      artifacts: [
+        {
+          artifactId: 'reply',
+          parts: [{ text: 'The tenant assistant can help with team-a resources.' }],
         },
       ],
     },
@@ -347,15 +407,28 @@ async function handleChat(req, res, namespace, name) {
 function connect(subresource, method, body, namespace, name) {
   if (subresource === 'sessions' && method === 'ListSessions') {
     return {
-      sessions: sessions.map(item => ({
-        ...item,
-        agent: { ref: { namespace, name } },
-      })),
+      sessions: sessions
+        .filter(item => {
+          const agent = item.agent?.ref || item.agent || {};
+          return agent.namespace === namespace && agent.name === name;
+        })
+        .map(item => ({
+          ...item,
+          agent: { ref: { namespace, name } },
+        })),
     };
   }
   if (subresource === 'sessions' && method === 'GetSession') {
     const sessionId = body.sessionId || body.session_id;
     return { session: sessions.find(item => item.id === sessionId) || sessions[0] };
+  }
+  if (subresource === 'sessions' && method === 'UpdateSessionName') {
+    const sessionId = body.sessionId || body.session_id;
+    const session = sessions.find(item => item.id === sessionId);
+    if (!session) return undefined;
+    session.name = typeof body.name === 'string' ? body.name : '';
+    session.updatedAt = new Date().toISOString();
+    return { session };
   }
   if (subresource === 'tasks') {
     return {

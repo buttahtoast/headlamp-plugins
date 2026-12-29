@@ -26,11 +26,16 @@ import {
   Chip,
   CircularProgress,
   Collapse,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   IconButton,
   List,
   ListItemButton,
   ListItemText,
   Stack,
+  TextField,
   Typography,
 } from '@mui/material';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -38,6 +43,7 @@ import remarkGfm from 'remark-gfm';
 import { AgentCard, fetchAgentCard, listSessionTasks, streamChat } from './a2a';
 import {
   applyChatEvents,
+  chatPagePath,
   clearChatSession,
   conversationContextId,
   ConversationTurn,
@@ -48,18 +54,31 @@ import {
   statusIsProminent,
   toolStatusLabel,
   writeChatSession,
+  writeLastChatAgent,
 } from './chat';
 import { highlightCode } from './codeHighlight';
-import { connectCall, services } from './connect';
-import { chatAccess, chatDeniedMessage, errorMessage, Manifest } from './model';
+import {
+  chatAccess,
+  chatDeniedMessage,
+  errorMessage,
+  Manifest,
+  sessionRenameAccess,
+} from './model';
 import { conversationFromTasks } from './sessionHistory';
 import {
   AgentSession,
+  normalizeSessionName,
+  SESSION_NAME_MAX_LENGTH,
   sessionLabel,
-  sessionsFromResponse,
   sessionTimeLabel,
   shortSessionId,
 } from './sessionList';
+import {
+  listAgentSessions,
+  loadUnnamedSessionPreviews,
+  updateSessionName,
+  withSessionPreviews,
+} from './sessions';
 import { currentRuntimeMode } from './settings';
 import { conversationToThreadMessages, taskStatusFromMessage } from './threadMessages';
 import { RuntimeClient } from './transport';
@@ -516,50 +535,24 @@ function Composer({ gated }: { gated: boolean }) {
   );
 }
 
-async function listAgentSessions(client: RuntimeClient, signal?: AbortSignal) {
-  const sessions: AgentSession[] = [];
-  let pageToken = '';
-  for (let page = 0; page < 20; page += 1) {
-    const response = await connectCall<Record<string, unknown>>(
-      client,
-      client.token,
-      {
-        service: services.sessions,
-        method: 'ListSessions',
-        body: {
-          ...(client.mode === 'subresources'
-            ? {}
-            : { agent: { namespace: client.namespace, name: client.name } }),
-          ...(pageToken ? { page: { pageToken } } : {}),
-        },
-      },
-      signal
-    );
-    const listed = sessionsFromResponse(response);
-    sessions.push(...listed.sessions);
-    if (!listed.nextPageToken) return sessions;
-    if (listed.nextPageToken === pageToken) {
-      throw new Error('The kagent API repeated the same page of sessions.');
-    }
-    pageToken = listed.nextPageToken;
-  }
-  throw new Error('The kagent API offered too many pages of sessions.');
-}
-
 function SessionSidebar({
   sessions,
   activeId,
   loading,
   error,
+  canRename,
   onSelect,
   onNewSession,
+  onRename,
 }: {
   sessions: AgentSession[];
   activeId?: string;
   loading: boolean;
   error: string;
+  canRename: boolean;
   onSelect: (sessionId: string) => void;
   onNewSession: () => void;
+  onRename: (session: AgentSession) => void;
 }) {
   return (
     <Box
@@ -615,6 +608,7 @@ function SessionSidebar({
                 alignItems: 'flex-start',
                 borderLeft: 2,
                 borderColor: selected ? 'primary.main' : 'transparent',
+                pr: canRename ? 0.5 : 2,
               }}
             >
               <ListItemText
@@ -623,6 +617,19 @@ function SessionSidebar({
                 primaryTypographyProps={{ noWrap: true, fontWeight: selected ? 600 : 400 }}
                 secondaryTypographyProps={{ noWrap: true }}
               />
+              {canRename && (
+                <IconButton
+                  size="small"
+                  aria-label={`Rename ${sessionLabel(session)}`}
+                  onClick={event => {
+                    event.stopPropagation();
+                    onRename(session);
+                  }}
+                  sx={{ mt: 0.25 }}
+                >
+                  <Icon icon="mdi:pencil-outline" width={16} height={16} />
+                </IconButton>
+              )}
             </ListItemButton>
           );
         })}
@@ -711,14 +718,23 @@ export function AgentChat({
   item,
   permissions,
   client,
+  fullPage,
+  initialSessionId,
+  onOpenChatPage,
+  onSessionChange,
 }: {
   item: Manifest;
   permissions: Record<string, boolean>;
   client: RuntimeClient;
+  fullPage?: boolean;
+  initialSessionId?: string;
+  onOpenChatPage?: () => void;
+  onSessionChange?: (sessionId?: string) => void;
 }) {
   const mode = currentRuntimeMode();
   const access = chatAccess({ ...permissions, mode });
   const gated = access !== 'chat';
+  const canRename = sessionRenameAccess({ ...permissions, mode });
   const [card, setCard] = useState<AgentCard>();
   const [cardError, setCardError] = useState('');
   const [cardLoading, setCardLoading] = useState(true);
@@ -730,8 +746,15 @@ export function AgentChat({
   const [sessionsError, setSessionsError] = useState('');
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionRevision, setSessionRevision] = useState(0);
-  const [contextId, setContextId] = useState<string | undefined>(() =>
-    readChatSession(client.cluster, item.metadata.namespace!, item.metadata.name)
+  const [sessionPreviews, setSessionPreviews] = useState<Record<string, string>>({});
+  const [renameTarget, setRenameTarget] = useState<AgentSession>();
+  const [renameValue, setRenameValue] = useState('');
+  const [renameError, setRenameError] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [contextId, setContextId] = useState<string | undefined>(
+    () =>
+      initialSessionId ||
+      readChatSession(client.cluster, item.metadata.namespace!, item.metadata.name)
   );
   const abortRef = useRef<AbortController>();
   const contextRef = useRef(contextId);
@@ -760,14 +783,20 @@ export function AgentChat({
     const abort = new AbortController();
     setSessionsLoading(true);
     listAgentSessions(client, abort.signal)
-      .then(next => {
+      .then(async next => {
         if (abort.signal.aborted) return;
         setSessions(next);
         setSessionsError('');
+        const previews = await loadUnnamedSessionPreviews(client, next, {
+          canLoadHistory: !gated,
+          signal: abort.signal,
+        });
+        if (!abort.signal.aborted) setSessionPreviews(previews);
       })
       .catch(error => {
         if ((error as { name?: string }).name === 'AbortError' || abort.signal.aborted) return;
         setSessions([]);
+        setSessionPreviews({});
         setSessionsError(errorMessage(error));
       })
       .finally(() => {
@@ -782,7 +811,19 @@ export function AgentChat({
     client.proxyBase,
     client.token,
     sessionRevision,
+    gated,
   ]);
+
+  useEffect(() => {
+    if (!initialSessionId) return;
+    writeChatSession(
+      client.cluster,
+      item.metadata.namespace!,
+      item.metadata.name,
+      initialSessionId
+    );
+    setContextId(initialSessionId);
+  }, [initialSessionId, client.cluster, item.metadata.namespace, item.metadata.name]);
 
   useEffect(() => {
     if (!contextId) {
@@ -812,7 +853,14 @@ export function AgentChat({
     })
       .then(tasks => {
         if (abort.signal.aborted) return;
-        setConversation(conversationFromTasks(tasks));
+        const next = conversationFromTasks(tasks);
+        setConversation(next);
+        const first = next.map(turn => turn.userText).find(Boolean);
+        if (first && contextId) {
+          setSessionPreviews(current =>
+            current[contextId] ? current : { ...current, [contextId]: first }
+          );
+        }
       })
       .catch(error => {
         if ((error as { name?: string }).name === 'AbortError' || abort.signal.aborted) return;
@@ -840,6 +888,7 @@ export function AgentChat({
     if (next !== contextRef.current) skipHistoryRef.current = true;
     setContextId(next);
     writeChatSession(client.cluster, item.metadata.namespace!, item.metadata.name, next);
+    onSessionChange?.(next);
   }
 
   function startNewSession() {
@@ -848,6 +897,7 @@ export function AgentChat({
     setContextId(undefined);
     setConversation([]);
     setHistoryError('');
+    onSessionChange?.(undefined);
   }
 
   function openSession(sessionId: string) {
@@ -857,6 +907,7 @@ export function AgentChat({
     setConversation([]);
     setHistoryError('');
     setContextId(sessionId);
+    onSessionChange?.(sessionId);
   }
 
   async function send(text: string) {
@@ -896,6 +947,36 @@ export function AgentChat({
     }
   }
 
+  const labeledSessions = useMemo(
+    () => withSessionPreviews(sessions, sessionPreviews),
+    [sessions, sessionPreviews]
+  );
+
+  async function saveRename() {
+    if (!renameTarget || !canRename) return;
+    const parsed = normalizeSessionName(renameValue);
+    if (parsed.error) {
+      setRenameError(parsed.error);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameError('');
+    try {
+      await updateSessionName(client, renameTarget.id, parsed.name);
+      setSessions(current =>
+        current.map(session =>
+          session.id === renameTarget.id ? { ...session, name: parsed.name || undefined } : session
+        )
+      );
+      setRenameTarget(undefined);
+      setSessionRevision(value => value + 1);
+    } catch (error) {
+      setRenameError(errorMessage(error));
+    } finally {
+      setRenameBusy(false);
+    }
+  }
+
   const messages = useMemo(() => conversationToThreadMessages(conversation), [conversation]);
   const runtime = useExternalStoreRuntime({
     isRunning: busy,
@@ -914,7 +995,10 @@ export function AgentChat({
     <Stack
       spacing={1.25}
       className="kagent-chat"
-      sx={{ height: 'calc(100vh - 220px)', minHeight: 560 }}
+      sx={{
+        height: fullPage ? 'calc(100vh - 168px)' : 'calc(100vh - 220px)',
+        minHeight: 560,
+      }}
     >
       {gated && (
         <Alert severity="warning">
@@ -932,6 +1016,13 @@ export function AgentChat({
           </Typography>
         </Stack>
       )}
+      {!fullPage && onOpenChatPage && (
+        <Stack direction="row" justifyContent="flex-end">
+          <Button size="small" onClick={onOpenChatPage}>
+            Open Chat page
+          </Button>
+        </Stack>
+      )}
       <AgentCardHeader
         card={card}
         fallbackName={item.metadata.name}
@@ -941,12 +1032,18 @@ export function AgentChat({
       />
       <Stack direction="row" spacing={1.25} sx={{ flex: 1, minHeight: 0 }}>
         <SessionSidebar
-          sessions={sessions}
+          sessions={labeledSessions}
           activeId={contextId}
           loading={sessionsLoading}
           error={sessionsError}
+          canRename={canRename}
           onSelect={openSession}
           onNewSession={startNewSession}
+          onRename={session => {
+            setRenameTarget(session);
+            setRenameValue(session.name || '');
+            setRenameError('');
+          }}
         />
         <Box sx={{ flex: 1, minHeight: 0 }}>
           <AssistantRuntimeProvider runtime={runtime}>
@@ -954,6 +1051,55 @@ export function AgentChat({
           </AssistantRuntimeProvider>
         </Box>
       </Stack>
+      <Dialog
+        open={Boolean(renameTarget)}
+        onClose={() => !renameBusy && setRenameTarget(undefined)}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle>{renameTarget?.name ? 'Rename session' : 'Name session'}</DialogTitle>
+        <DialogContent>
+          {renameError && (
+            <Alert severity="error" sx={{ mb: 1 }}>
+              {renameError}
+            </Alert>
+          )}
+          <TextField
+            fullWidth
+            margin="dense"
+            label="Session name"
+            value={renameValue}
+            inputProps={{ maxLength: SESSION_NAME_MAX_LENGTH }}
+            helperText="Leave empty to clear the name. Unnamed sessions use the first user message."
+            onChange={event => setRenameValue(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void saveRename();
+              }
+            }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRenameTarget(undefined)} disabled={renameBusy}>
+            Cancel
+          </Button>
+          <Button onClick={() => void saveRename()} disabled={renameBusy}>
+            Save
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
+}
+
+export function openDedicatedChatPage(
+  cluster: string,
+  namespace: string,
+  name: string,
+  sessionId?: string
+) {
+  writeLastChatAgent(cluster, namespace, name);
+  if (sessionId) writeChatSession(cluster, namespace, name, sessionId);
+  return chatPagePath(namespace, name, sessionId);
 }

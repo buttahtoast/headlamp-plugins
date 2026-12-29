@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { conversationFromTasks, listTasksFromPayload } from './sessionHistory';
+import {
+  conversationFromTasks,
+  firstUserMessageFromTasks,
+  listTasksFromPayload,
+} from './sessionHistory';
 import { conversationToThreadMessages } from './threadMessages';
 
 describe('session history reconstruction', () => {
@@ -62,6 +66,14 @@ describe('session history reconstruction', () => {
     expect(conversation[1].userText).toBe('And the namespace?');
     expect(conversation[1].agentText).toBe('It lives in kagent.');
     expect(conversation[0].contextId).toBe('session-1');
+    expect(
+      firstUserMessageFromTasks([
+        {
+          id: 'task-1',
+          history: [{ role: 'ROLE_USER', parts: [{ text: 'Summarize this agent' }] }],
+        },
+      ])
+    ).toBe('Summarize this agent');
 
     const messages = conversationToThreadMessages(conversation);
     expect(messages).toHaveLength(4);

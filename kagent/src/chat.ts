@@ -139,6 +139,44 @@ export function writeAgentTab(cluster: string, namespace: string, name: string, 
   localStorage.setItem(agentTabKey(cluster, namespace, name), tab);
 }
 
+export function lastChatAgentKey(cluster: string) {
+  return `kagent-chat-agent:${cluster}`;
+}
+
+export function readLastChatAgent(
+  cluster: string
+): { namespace: string; name: string } | undefined {
+  try {
+    const raw = localStorage.getItem(lastChatAgentKey(cluster));
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { namespace?: unknown; name?: unknown };
+    if (
+      typeof parsed.namespace === 'string' &&
+      parsed.namespace &&
+      typeof parsed.name === 'string' &&
+      parsed.name
+    ) {
+      return { namespace: parsed.namespace, name: parsed.name };
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function writeLastChatAgent(cluster: string, namespace: string, name: string) {
+  localStorage.setItem(lastChatAgentKey(cluster), JSON.stringify({ namespace, name }));
+}
+
+export function chatPagePath(namespace?: string, name?: string, sessionId?: string) {
+  const params = new URLSearchParams();
+  if (namespace) params.set('namespace', namespace);
+  if (name) params.set('name', name);
+  if (sessionId) params.set('session', sessionId);
+  const query = params.toString();
+  return query ? `/kagent/chat?${query}` : '/kagent/chat';
+}
+
 export function toolStatusLabel(status?: string): string {
   if (!status) return 'Running';
   const key = status.trim().toLowerCase();

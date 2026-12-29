@@ -201,4 +201,12 @@ export function listTasksFromPayload(payload: unknown): {
   return { tasks, nextPageToken };
 }
 
+export function firstUserMessageFromTasks(tasks: unknown[]): string {
+  return (
+    conversationFromTasks(tasks)
+      .map(turn => turn.userText)
+      .find(Boolean) || ''
+  );
+}
+
 export { HISTORY_PAGE_LIMIT };

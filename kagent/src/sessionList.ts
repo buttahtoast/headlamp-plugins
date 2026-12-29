@@ -6,7 +6,11 @@ export interface AgentSession {
   contextId?: string;
   createdAt?: string;
   updatedAt?: string;
+  firstUserMessage?: string;
 }
+
+export const SESSION_NAME_MAX_LENGTH = 200;
+const SESSION_LABEL_MAX_LENGTH = 48;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -57,8 +61,36 @@ export function shortSessionId(id: string) {
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
 }
 
+export function previewSessionText(value: string, max = SESSION_LABEL_MAX_LENGTH) {
+  const collapsed = value.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '';
+  if (collapsed.length <= max) return collapsed;
+  return `${collapsed.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
+}
+
 export function sessionLabel(session: AgentSession) {
-  return session.name?.trim() || shortSessionId(session.id);
+  const named = session.name?.trim();
+  if (named) return named;
+  const fromMessage = previewSessionText(session.firstUserMessage || '');
+  if (fromMessage) return fromMessage;
+  return shortSessionId(session.id);
+}
+
+/** kagent 1.0.3 Session.name: empty, or no leading/trailing whitespace and no control chars. */
+export function normalizeSessionName(value: string): { name: string; error?: string } {
+  const name = value.trim();
+  if (!name) return { name: '' };
+  if (name.length > SESSION_NAME_MAX_LENGTH) {
+    return { name, error: `Session names can be at most ${SESSION_NAME_MAX_LENGTH} characters.` };
+  }
+  if (/[\u0000-\u001F\u007F]/.test(name)) {
+    return { name, error: 'Session names cannot contain control characters.' };
+  }
+  return { name };
+}
+
+export function sessionRenameRequest(sessionId: string, name: string) {
+  return { sessionId, name };
 }
 
 export function sessionTimeLabel(session: AgentSession) {
