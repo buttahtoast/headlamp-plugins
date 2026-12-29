@@ -1,9 +1,4 @@
-import {
-  ConversationTurn,
-  mapTaskStatus,
-  TaskStatusLabel,
-  ToolCallView,
-} from './chat';
+import { ConversationTurn, mapTaskStatus, TaskStatusLabel, ToolCallView } from './chat';
 
 const HISTORY_PAGE_LIMIT = 20;
 
@@ -43,10 +38,7 @@ function partData(part: unknown): Record<string, unknown> | undefined {
 function metadataType(metadata: unknown): string {
   if (!isRecord(metadata)) return '';
   const value =
-    metadata.adk_type ||
-    metadata.kagent_type ||
-    metadata.type ||
-    metadata['kagent.dev/type'];
+    metadata.adk_type || metadata.kagent_type || metadata.type || metadata['kagent.dev/type'];
   return typeof value === 'string' ? value : '';
 }
 
@@ -58,11 +50,14 @@ function messageText(message: unknown): string {
 function toolFromPart(part: unknown, fallbackStatus: string): ToolCallView | undefined {
   const data = partData(part);
   if (!data) return undefined;
-  const type = metadataType(isRecord(part) ? part.metadata : undefined) || metadataType(data.metadata);
+  const type =
+    metadataType(isRecord(part) ? part.metadata : undefined) || metadataType(data.metadata);
   const looksLikeCall =
     type === 'function_call' ||
     type === 'function_response' ||
-    Boolean(data.name && (data.args || data.arguments || data.response || data.result || data.status));
+    Boolean(
+      data.name && (data.args || data.arguments || data.response || data.result || data.status)
+    );
   if (!looksLikeCall) return undefined;
   const name = asString(data.name) || asString(data.tool) || 'tool';
   const id = asString(data.id) || asString(data.call_id) || name;
@@ -98,7 +93,8 @@ function collectTools(task: Record<string, unknown>): ToolCallView[] {
 
 function taskTimestamp(task: Record<string, unknown>): number {
   const status = isRecord(task.status) ? task.status : undefined;
-  const stamp = asString(status?.timestamp) || asString(task.createdAt) || asString(task.created_at);
+  const stamp =
+    asString(status?.timestamp) || asString(task.createdAt) || asString(task.created_at);
   const value = Date.parse(stamp);
   return Number.isFinite(value) ? value : 0;
 }
@@ -116,11 +112,14 @@ function uniqueTexts(values: string[]): string[] {
 }
 
 export function conversationFromTasks(tasks: unknown[]): ConversationTurn[] {
-  const records = tasks.filter(isRecord).slice().sort((left, right) => {
-    const delta = taskTimestamp(left) - taskTimestamp(right);
-    if (delta !== 0) return delta;
-    return asString(left.id).localeCompare(asString(right.id));
-  });
+  const records = tasks
+    .filter(isRecord)
+    .slice()
+    .sort((left, right) => {
+      const delta = taskTimestamp(left) - taskTimestamp(right);
+      if (delta !== 0) return delta;
+      return asString(left.id).localeCompare(asString(right.id));
+    });
 
   return records.map((task, index) => {
     const history = Array.isArray(task.history) ? task.history : [];
@@ -154,13 +153,16 @@ export function conversationFromTasks(tasks: unknown[]): ConversationTurn[] {
     const agentText =
       artifactTexts.join('') ||
       historyAgentTexts.join('\n') ||
-      (roleName(isRecord(task.status) && isRecord(task.status.message) ? task.status.message.role : '') ===
-      'agent'
+      (roleName(
+        isRecord(task.status) && isRecord(task.status.message) ? task.status.message.role : ''
+      ) === 'agent'
         ? statusMessage
         : '');
     const status =
       mapTaskStatus(
-        isRecord(task.status) && typeof task.status.state === 'string' ? task.status.state : undefined
+        isRecord(task.status) && typeof task.status.state === 'string'
+          ? task.status.state
+          : undefined
       ) || ('Completed' as TaskStatusLabel);
     return {
       id: asString(task.id) || `task-${index + 1}`,

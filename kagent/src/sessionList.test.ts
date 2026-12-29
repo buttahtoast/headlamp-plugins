@@ -32,11 +32,7 @@ describe('chat session sidebar list', () => {
 
   it('keeps a stable newest-first order when timestamps are missing', () => {
     expect(
-      sortSessionsNewestFirst([
-        { id: 'a' },
-        { id: 'c' },
-        { id: 'b' },
-      ]).map(item => item.id)
+      sortSessionsNewestFirst([{ id: 'a' }, { id: 'c' }, { id: 'b' }]).map(item => item.id)
     ).toEqual(['c', 'b', 'a']);
   });
 });

@@ -84,8 +84,8 @@ describe('session history reconstruction', () => {
         },
       })
     ).toEqual({ tasks: [{ id: 'task-1' }], nextPageToken: 'page-2' });
-    expect(() =>
-      listTasksFromPayload({ error: { message: 'session not found' } })
-    ).toThrow(/session not found/);
+    expect(() => listTasksFromPayload({ error: { message: 'session not found' } })).toThrow(
+      /session not found/
+    );
   });
 });
