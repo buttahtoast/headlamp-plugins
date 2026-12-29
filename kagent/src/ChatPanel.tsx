@@ -43,7 +43,7 @@ import remarkGfm from 'remark-gfm';
 import { AgentCard, fetchAgentCard, listSessionTasks, streamChat } from './a2a';
 import {
   applyChatEvents,
-  chatPagePath,
+  chatPageHref,
   clearChatSession,
   conversationContextId,
   ConversationTurn,
@@ -1101,5 +1101,5 @@ export function openDedicatedChatPage(
 ) {
   writeLastChatAgent(cluster, namespace, name);
   if (sessionId) writeChatSession(cluster, namespace, name, sessionId);
-  return chatPagePath(namespace, name, sessionId);
+  return chatPageHref(cluster, namespace, name, sessionId);
 }

@@ -177,6 +177,21 @@ export function chatPagePath(namespace?: string, name?: string, sessionId?: stri
   return query ? `/kagent/chat?${query}` : '/kagent/chat';
 }
 
+export function clusterRoutePath(cluster: string, path: string) {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  if (normalized.startsWith(`/c/${cluster}/`) || normalized === `/c/${cluster}`) return normalized;
+  return `/c/${encodeURIComponent(cluster)}${normalized}`;
+}
+
+export function chatPageHref(
+  cluster: string,
+  namespace?: string,
+  name?: string,
+  sessionId?: string
+) {
+  return clusterRoutePath(cluster, chatPagePath(namespace, name, sessionId));
+}
+
 export function toolStatusLabel(status?: string): string {
   if (!status) return 'Running';
   const key = status.trim().toLowerCase();
