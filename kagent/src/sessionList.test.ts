@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   normalizeSessionName,
+  sanitizeSessionNameInput,
   sessionLabel,
   sessionRenameRequest,
   sessionsFromResponse,
@@ -62,7 +63,9 @@ describe('chat session sidebar list', () => {
     });
     expect(normalizeSessionName('  Ops review  ')).toEqual({ name: 'Ops review' });
     expect(normalizeSessionName('')).toEqual({ name: '' });
-    expect(normalizeSessionName('x'.repeat(201)).error).toMatch(/200/);
+    expect(normalizeSessionName('x'.repeat(201)).name).toHaveLength(200);
+    expect(normalizeSessionName('Ops\u0007 review')).toEqual({ name: 'Ops review' });
+    expect(sanitizeSessionNameInput(`  ${'n'.repeat(210)}\u0001`)).toHaveLength(200);
   });
 
   it('keeps a stable newest-first order when timestamps are missing', () => {

@@ -38,7 +38,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import remarkGfm from 'remark-gfm';
 import { AgentCard, fetchAgentCard, listSessionTasks, streamChat } from './a2a';
 import {
@@ -68,6 +68,7 @@ import { conversationFromTasks } from './sessionHistory';
 import {
   AgentSession,
   normalizeSessionName,
+  sanitizeSessionNameInput,
   SESSION_NAME_MAX_LENGTH,
   sessionLabel,
   sessionTimeLabel,
@@ -97,14 +98,12 @@ function AgentCardHeader({
   card,
   fallbackName,
   loading,
-  contextId,
-  onNewSession,
+  compact,
 }: {
   card?: AgentCard;
   fallbackName: string;
   loading: boolean;
-  contextId?: string;
-  onNewSession: () => void;
+  compact?: boolean;
 }) {
   if (loading && !card) {
     return (
@@ -117,6 +116,24 @@ function AgentCardHeader({
     );
   }
   if (!card) return null;
+  if (compact) {
+    return (
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Chip
+          size="small"
+          variant="outlined"
+          color={card.capabilities?.streaming ? 'success' : 'default'}
+          label={card.capabilities?.streaming ? 'Streaming' : 'No streaming'}
+        />
+        {(card.skills || []).slice(0, 3).map(skill => (
+          <Chip key={skill.id || skill.name} size="small" label={skill.name || skill.id} />
+        ))}
+        <Typography variant="body2" color="text.secondary" noWrap sx={{ minWidth: 0, flex: 1 }}>
+          {card.description || 'No description'}
+        </Typography>
+      </Stack>
+    );
+  }
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
       <Accordion
@@ -160,22 +177,16 @@ function AgentCardHeader({
           </Stack>
         </AccordionDetails>
       </Accordion>
-      {contextId && (
-        <Stack
-          direction="row"
-          spacing={1}
-          alignItems="center"
-          sx={{ px: 2, py: 0.5, borderTop: 1, borderColor: 'divider' }}
-        >
-          <Typography variant="caption" color="text.secondary">
-            Session {shortSessionId(contextId)}
-          </Typography>
-          <Box sx={{ flex: 1 }} />
-          <Button size="small" onClick={onNewSession}>
-            Start new session
-          </Button>
-        </Stack>
-      )}
+    </Box>
+  );
+}
+
+function ThreadHeader({ title }: { title: string }) {
+  return (
+    <Box sx={{ px: 1.5, py: 0.75, borderBottom: 1, borderColor: 'divider' }}>
+      <Typography variant="subtitle2" noWrap>
+        {title}
+      </Typography>
     </Box>
   );
 }
@@ -701,8 +712,8 @@ function AgentThread({
                 position: 'sticky',
                 bottom: 0,
                 marginTop: 'auto',
-                paddingTop: 12,
-                paddingBottom: 12,
+                paddingTop: 8,
+                paddingBottom: 8,
               }}
             >
               <Composer gated={gated} />
@@ -722,6 +733,8 @@ export function AgentChat({
   initialSessionId,
   onOpenChatPage,
   onSessionChange,
+  headerStart,
+  headerEnd,
 }: {
   item: Manifest;
   permissions: Record<string, boolean>;
@@ -730,6 +743,8 @@ export function AgentChat({
   initialSessionId?: string;
   onOpenChatPage?: () => void;
   onSessionChange?: (sessionId?: string) => void;
+  headerStart?: ReactNode;
+  headerEnd?: ReactNode;
 }) {
   const mode = currentRuntimeMode();
   const access = chatAccess({ ...permissions, mode });
@@ -951,6 +966,17 @@ export function AgentChat({
     () => withSessionPreviews(sessions, sessionPreviews),
     [sessions, sessionPreviews]
   );
+  const activeSession = labeledSessions.find(
+    session => session.id === contextId || session.contextId === contextId
+  );
+  const threadTitle = activeSession
+    ? sessionLabel(activeSession)
+    : contextId
+    ? sessionLabel({
+        id: contextId,
+        firstUserMessage: conversation.map(turn => turn.userText).find(Boolean),
+      })
+    : 'New session';
 
   async function saveRename() {
     if (!renameTarget || !canRename) return;
@@ -993,11 +1019,12 @@ export function AgentChat({
 
   return (
     <Stack
-      spacing={1.25}
+      spacing={1}
       className="kagent-chat"
       sx={{
-        height: fullPage ? 'calc(100vh - 168px)' : 'calc(100vh - 220px)',
-        minHeight: 560,
+        height: fullPage ? '100%' : 'calc(100vh - 220px)',
+        minHeight: fullPage ? 0 : 560,
+        overflow: 'hidden',
       }}
     >
       {gated && (
@@ -1023,13 +1050,22 @@ export function AgentChat({
           </Button>
         </Stack>
       )}
-      <AgentCardHeader
-        card={card}
-        fallbackName={item.metadata.name}
-        loading={cardLoading}
-        contextId={contextId}
-        onNewSession={startNewSession}
-      />
+      {fullPage ? (
+        <Stack spacing={0.75}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+            <Box sx={{ flex: 1, minWidth: 220 }}>{headerStart}</Box>
+            {headerEnd}
+          </Stack>
+          <AgentCardHeader
+            card={card}
+            fallbackName={item.metadata.name}
+            loading={cardLoading}
+            compact
+          />
+        </Stack>
+      ) : (
+        <AgentCardHeader card={card} fallbackName={item.metadata.name} loading={cardLoading} />
+      )}
       <Stack direction="row" spacing={1.25} sx={{ flex: 1, minHeight: 0 }}>
         <SessionSidebar
           sessions={labeledSessions}
@@ -1045,10 +1081,24 @@ export function AgentChat({
             setRenameError('');
           }}
         />
-        <Box sx={{ flex: 1, minHeight: 0 }}>
-          <AssistantRuntimeProvider runtime={runtime}>
-            <AgentThread gated={gated} skills={card?.skills || []} />
-          </AssistantRuntimeProvider>
+        <Box
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            border: 1,
+            borderColor: 'divider',
+            borderRadius: 1,
+            overflow: 'hidden',
+          }}
+        >
+          <ThreadHeader title={threadTitle} />
+          <Box sx={{ flex: 1, minHeight: 0 }}>
+            <AssistantRuntimeProvider runtime={runtime}>
+              <AgentThread gated={gated} skills={card?.skills || []} />
+            </AssistantRuntimeProvider>
+          </Box>
         </Box>
       </Stack>
       <Dialog
@@ -1071,7 +1121,8 @@ export function AgentChat({
             value={renameValue}
             inputProps={{ maxLength: SESSION_NAME_MAX_LENGTH }}
             helperText="Leave empty to clear the name. Unnamed sessions use the first user message."
-            onChange={event => setRenameValue(event.target.value)}
+            onChange={event => setRenameValue(sanitizeSessionNameInput(event.target.value))}
+            onBlur={() => setRenameValue(current => current.trim())}
             onKeyDown={event => {
               if (event.key === 'Enter') {
                 event.preventDefault();

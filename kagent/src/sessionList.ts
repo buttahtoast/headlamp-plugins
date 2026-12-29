@@ -76,15 +76,16 @@ export function sessionLabel(session: AgentSession) {
   return shortSessionId(session.id);
 }
 
+export function sanitizeSessionNameInput(value: string) {
+  return value.replace(/[\u0000-\u001F\u007F]/g, '').slice(0, SESSION_NAME_MAX_LENGTH);
+}
+
 /** kagent 1.0.3 Session.name: empty, or no leading/trailing whitespace and no control chars. */
 export function normalizeSessionName(value: string): { name: string; error?: string } {
-  const name = value.trim();
+  const name = sanitizeSessionNameInput(value).trim();
   if (!name) return { name: '' };
   if (name.length > SESSION_NAME_MAX_LENGTH) {
     return { name, error: `Session names can be at most ${SESSION_NAME_MAX_LENGTH} characters.` };
-  }
-  if (/[\u0000-\u001F\u007F]/.test(name)) {
-    return { name, error: 'Session names cannot contain control characters.' };
   }
   return { name };
 }
