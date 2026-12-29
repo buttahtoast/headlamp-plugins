@@ -7,6 +7,7 @@ import {
   resolveQueryNamespaces,
   resourcePath,
   resources,
+  sessionRenameAccess,
   specSummary,
   writeControlsAllowed,
 } from './model';
@@ -119,6 +120,19 @@ describe('RBAC gating', () => {
     expect(chatAccess({ get: true, update: false, mode: 'proxy' })).toBe('readonly');
     expect(chatAccess({ get: true, update: true, mode: 'proxy' })).toBe('chat');
     expect(chatAccess({ get: false, update: false })).toBe('denied');
+  });
+
+  it('requires Agent update permission to rename a session', () => {
+    expect(sessionRenameAccess({ update: true, sessionsCreate: true, mode: 'subresources' })).toBe(
+      true
+    );
+    expect(sessionRenameAccess({ update: true, sessionsCreate: false, mode: 'subresources' })).toBe(
+      false
+    );
+    expect(sessionRenameAccess({ update: false, sessionsCreate: true, mode: 'subresources' })).toBe(
+      false
+    );
+    expect(sessionRenameAccess({ update: true, mode: 'proxy' })).toBe(true);
   });
 
   it('shows write controls only when SelfSubjectAccessReview allows the verb', () => {

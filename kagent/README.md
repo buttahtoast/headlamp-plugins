@@ -6,7 +6,7 @@ This directory is independent of the other plugins in the repository. It targets
 
 ## Features
 
-- Sidebar section **kagent** with overview plus list and detail pages for:
+- Sidebar section **kagent** with overview, a dedicated **Chat** page, plus list and detail pages for:
   - `Agent`, `AgentTemplate`, `Harness`, `ModelConfig`, `EgressPolicy`, `RemoteMCPServer` (`api.kagent.dev/v1alpha3`)
   - `WorkerPool`, `SandboxConfig` (`ate.dev/v1`)
 - Spec summaries, status conditions, YAML view, and YAML create/edit/delete when RBAC allows.
@@ -17,11 +17,13 @@ This directory is independent of the other plugins in the repository. It targets
   - `GET /clusters/{cluster}/apis/subresources.kagent.dev/v1alpha3/namespaces/{ns}/agents/{name}/card`
   - `POST /clusters/{cluster}/apis/subresources.kagent.dev/v1alpha3/namespaces/{ns}/agents/{name}/chat` with `SendStreamingMessage`
   - The Chat tab lists the Agent's sessions in a left sidebar, newest first, and opens a session with its history when selected. Reopening a session loads its transcript with A2A `ListTasks` on the same `/chat` JSON-RPC endpoint (`includeArtifacts: true`), matching kagent 1.0.3. The active session id is kept in `localStorage` so Chat can restore it after leaving the tab, reloading, or restarting Headlamp.
+  - The dedicated **Chat** page (`/kagent/chat`) lets the user pick an Agent they can access, remembers the last chosen Agent, and lists that Agent's sessions. Selecting a session opens its history. **New session** starts a fresh conversation. **Use in chat** and **Open Chat page** on the Agent Chat tab open this page.
+  - kagent 1.0.3 `Session.name` is shown when set. Unnamed sessions use a preview of the first user message, then a short session id. Users with write permission can name or rename a session with `SessionService.UpdateSessionName` (`{ sessionId, name }`).
   - `fetch()` + `ReadableStream` SSE parsing so `Authorization: Bearer` can be sent
   - Cancel in-flight streams with `AbortController`
   - Chat uses assistant-ui primitives for the thread, streaming composer, Markdown, and tool calls, driven by the existing A2A client. The layout follows assistant-ui's default Thread: a centered column, user bubbles, unboxed agent replies, and a rounded composer.
 - Runtime tabs using Connect JSON on the same agent path:
-  - `POST .../sessions?method=<MethodName>` → `kagent.api.v1.SessionService`
+  - `POST .../sessions?method=<MethodName>` → `kagent.api.v1.SessionService` (`ListSessions`, `UpdateSessionName`)
   - Agent **Tasks** lists conversation tasks with A2A `ListTasks` on `/chat`. `kagent.runtime.v1.TaskStoreService` is actor-only in kagent 1.0.3 and is rejected by `subresources.kagent.dev/v1alpha3` v0.1.0.
   - `POST .../memories?method=<MethodName>` → `kagent.runtime.v1.MemoryService`
   - `POST .../scheduledruns?method=<MethodName>` → `kagent.api.v1.ScheduledRunService`
@@ -73,9 +75,10 @@ Kubernetes API access uses the signed-in user’s Headlamp credentials.
 | List/detail CRDs | `get`/`list` on the resource |
 | Create/edit/delete any listed CRD | matching verb on that resource in the target namespace |
 | Chat with an Agent | `update` on `agents.api.kagent.dev` and, in subresources mode, `create` on `agents/chat` in `subresources.kagent.dev` |
+| Rename a session | `update` on `agents.api.kagent.dev` and, in subresources mode, `create` on `agents/sessions` in `subresources.kagent.dev` |
 | Inspect Agent + card without chat | `get` on the Agent |
 
-Users without chat permission see a notice on the Chat tab and keep read-only inspection.
+Users without chat permission see a notice on the Chat tab and the dedicated Chat page, and keep read-only inspection. Users without write permission cannot rename sessions.
 
 ## Build
 

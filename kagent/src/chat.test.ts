@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyChatEvents,
+  chatPagePath,
   chatSessionKey,
   clearChatSession,
   conversationContextId,
@@ -9,11 +10,13 @@ import {
   mapTaskStatus,
   readAgentTab,
   readChatSession,
+  readLastChatAgent,
   startConversationTurn,
   statusIsProminent,
   toolStatusLabel,
   writeAgentTab,
   writeChatSession,
+  writeLastChatAgent,
 } from './chat';
 import { conversationToThreadMessages } from './threadMessages';
 
@@ -47,6 +50,14 @@ describe('task status mapping', () => {
   it('persists the Agent tab so Chat can reopen after reload', () => {
     writeAgentTab('kind-kagent', 'kagent', 'assistant', 'chat');
     expect(readAgentTab('kind-kagent', 'kagent', 'assistant')).toBe('chat');
+  });
+
+  it('remembers the last Chat page Agent and builds the dedicated Chat path', () => {
+    writeLastChatAgent('kind-kagent', 'kagent', 'assistant');
+    expect(readLastChatAgent('kind-kagent')).toEqual({ namespace: 'kagent', name: 'assistant' });
+    expect(chatPagePath('kagent', 'assistant', '11111111-1111-4111-8111-111111111111')).toBe(
+      '/kagent/chat?namespace=kagent&name=assistant&session=11111111-1111-4111-8111-111111111111'
+    );
   });
 });
 
