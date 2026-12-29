@@ -25,3 +25,31 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: localStorageMock,
   configurable: true,
 });
+
+const sessionStore = new Map<string, string>();
+
+const sessionStorageMock: Storage = {
+  get length() {
+    return sessionStore.size;
+  },
+  clear() {
+    sessionStore.clear();
+  },
+  getItem(key: string) {
+    return sessionStore.has(key) ? sessionStore.get(key)! : null;
+  },
+  key(index: number) {
+    return [...sessionStore.keys()][index] ?? null;
+  },
+  removeItem(key: string) {
+    sessionStore.delete(key);
+  },
+  setItem(key: string, value: string) {
+    sessionStore.set(key, String(value));
+  },
+};
+
+Object.defineProperty(globalThis, 'sessionStorage', {
+  value: sessionStorageMock,
+  configurable: true,
+});

@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { interpretA2AEvent, streamingRequest } from './a2a';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { interpretA2AEvent, listSessionTasks, listTasksRequest, streamingRequest } from './a2a';
 import { parseSseBlock, readSseStream, SseParser } from './sse';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('SSE stream parsing', () => {
   it('parses events split across chunks and ignores comments', () => {
@@ -67,5 +71,62 @@ describe('SSE stream parsing', () => {
     expect(request.method).toBe('SendStreamingMessage');
     expect(request.params.message.contextId).toBe('session-1');
     expect(request.params.message.parts[0].text).toBe('ping');
+  });
+
+  it('builds an A2A ListTasks request for one session', () => {
+    const request = listTasksRequest('session-1', 'page-2');
+    expect(request.method).toBe('ListTasks');
+    expect(request.params).toEqual({
+      contextId: 'session-1',
+      includeArtifacts: true,
+      pageSize: 50,
+      pageToken: 'page-2',
+    });
+  });
+
+  it('loads session history with JSON-RPC ListTasks over /chat', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          jsonrpc: '2.0',
+          result: {
+            tasks: [
+              {
+                id: 'task-1',
+                contextId: 'session-1',
+                status: { state: 'TASK_STATE_COMPLETED' },
+                history: [{ role: 'ROLE_USER', parts: [{ text: 'Hello' }] }],
+                artifacts: [{ artifactId: 'reply', parts: [{ text: 'Hi' }] }],
+              },
+            ],
+            nextPageToken: '',
+          },
+        }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const tasks = await listSessionTasks({
+      client: {
+        mode: 'subresources',
+        cluster: 'kind-kagent',
+        namespace: 'kagent',
+        name: 'assistant',
+        appUrl: '',
+      },
+      namespace: 'kagent',
+      name: 'assistant',
+      contextId: 'session-1',
+      token: 'cluster-token',
+    });
+    expect(tasks).toHaveLength(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/clusters/kind-kagent/apis/subresources.kagent.dev/v1alpha3/namespaces/kagent/agents/assistant/chat'
+    );
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.method).toBe('ListTasks');
+    expect(body.params.contextId).toBe('session-1');
+    expect(body.params.includeArtifacts).toBe(true);
+    expect(JSON.stringify(body)).not.toMatch(/user_id|userId/);
   });
 });

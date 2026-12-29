@@ -9,6 +9,9 @@ const sessions = [
     name: 'Morning check',
     creator: 'admin@kagent.dev',
     state: 'RUNTIME_STATE_READY',
+    contextId: '11111111-1111-4111-8111-111111111111',
+    createdAt: '2026-12-29T08:00:00Z',
+    updatedAt: '2026-12-29T08:00:00Z',
     agent: { ref: { namespace: 'kagent', name: 'assistant' } },
   },
 ];
@@ -17,7 +20,20 @@ const tasks = {
     {
       id: 'task-1',
       contextId: '11111111-1111-4111-8111-111111111111',
-      status: { state: 'TASK_STATE_COMPLETED' },
+      status: { state: 'TASK_STATE_COMPLETED', timestamp: '2026-12-29T08:00:00Z' },
+      history: [
+        {
+          messageId: 'msg-user-1',
+          role: 'ROLE_USER',
+          parts: [{ text: 'Summarize this agent' }],
+        },
+      ],
+      artifacts: [
+        {
+          artifactId: 'reply',
+          parts: [{ text: 'The assistant Agent is Ready and streaming is enabled.' }],
+        },
+      ],
     },
   ],
 };
@@ -150,13 +166,56 @@ function replyFor(text, namespace, name, followUp) {
   ].join('\n');
 }
 
-async function streamChat(req, res, namespace, name) {
-  const body = JSON.parse((await readBody(req)) || '{}');
-  const url = new URL(req.url || '/', 'https://127.0.0.1');
-  if (rejectClientIdentity(url, body, res)) return;
+function ensureSession(contextId, namespace, name) {
+  if (!sessions.some(item => item.id === contextId)) {
+    sessions.unshift({
+      id: contextId,
+      name: '',
+      creator: 'admin@kagent.dev',
+      state: 'RUNTIME_STATE_READY',
+      contextId,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      agent: { ref: { namespace, name } },
+    });
+  }
+  if (!tasks[contextId]) tasks[contextId] = [];
+}
+
+function rememberTask(contextId, task) {
+  const list = tasks[contextId] || [];
+  const index = list.findIndex(item => item.id === task.id);
+  if (index >= 0) list[index] = task;
+  else list.push(task);
+  tasks[contextId] = list;
+}
+
+function listTasks(body) {
+  const contextId = body?.params?.contextId || body?.params?.context_id || '';
+  const includeArtifacts = body?.params?.includeArtifacts !== false;
+  const source = contextId ? tasks[contextId] || [] : Object.values(tasks).flat();
+  return {
+    jsonrpc: '2.0',
+    id: body.id,
+    result: {
+      tasks: source.map(task => ({
+        ...task,
+        artifacts: includeArtifacts ? task.artifacts : [],
+      })),
+      nextPageToken: '',
+      pageSize: 50,
+      totalSize: source.length,
+    },
+  };
+}
+
+async function streamChat(req, res, namespace, name, body) {
   const text = body?.params?.message?.parts?.[0]?.text || '';
   const followUp = Boolean(body?.params?.message?.contextId);
   const contextId = body?.params?.message?.contextId || randomUUID();
+  const taskId = randomUUID();
+  const reply = replyFor(text, namespace, name, followUp);
+  ensureSession(contextId, namespace, name);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
@@ -169,7 +228,7 @@ async function streamChat(req, res, namespace, name) {
     jsonrpc: '2.0',
     result: {
       task: {
-        id: randomUUID(),
+        id: taskId,
         contextId,
         status: { state: 'TASK_STATE_SUBMITTED' },
       },
@@ -223,7 +282,7 @@ async function streamChat(req, res, namespace, name) {
       },
     },
   });
-  const tokens = replyFor(text, namespace, name, followUp).split(/(\s+)/);
+  const tokens = reply.split(/(\s+)/);
   for (const [index, token] of tokens.entries()) {
     if (req.aborted) return;
     send({
@@ -242,8 +301,47 @@ async function streamChat(req, res, namespace, name) {
     jsonrpc: '2.0',
     result: { statusUpdate: { contextId, status: { state: 'TASK_STATE_COMPLETED' } } },
   });
+  rememberTask(contextId, {
+    id: taskId,
+    contextId,
+    status: { state: 'TASK_STATE_COMPLETED', timestamp: new Date().toISOString() },
+    history: [
+      {
+        messageId: body?.params?.message?.messageId || randomUUID(),
+        role: 'ROLE_USER',
+        parts: [{ text }],
+      },
+    ],
+    artifacts: [
+      {
+        artifactId: 'tool-lookup',
+        parts: [
+          {
+            data: {
+              id: 'call-lookup',
+              name: 'lookup',
+              response: { matches: 2, summary: 'assistant is Ready' },
+            },
+            metadata: { kagent_type: 'function_response' },
+          },
+        ],
+      },
+      { artifactId: 'reply', parts: [{ text: reply }] },
+    ],
+  });
   res.write('data: [DONE]\n\n');
   res.end();
+}
+
+async function handleChat(req, res, namespace, name) {
+  const body = JSON.parse((await readBody(req)) || '{}');
+  const url = new URL(req.url || '/', 'https://127.0.0.1');
+  if (rejectClientIdentity(url, body, res)) return;
+  if (body?.method === 'ListTasks' || body?.method === 'tasks/list') {
+    json(res, 200, listTasks(body));
+    return;
+  }
+  await streamChat(req, res, namespace, name, body);
 }
 
 function connect(subresource, method, body, namespace, name) {
@@ -255,8 +353,15 @@ function connect(subresource, method, body, namespace, name) {
       })),
     };
   }
-  if (subresource === 'tasks' && method === 'ListTasks') {
-    return { result: { tasks: tasks[body.sessionId] || tasks[sessions[0].id] } };
+  if (subresource === 'sessions' && method === 'GetSession') {
+    const sessionId = body.sessionId || body.session_id;
+    return { session: sessions.find(item => item.id === sessionId) || sessions[0] };
+  }
+  if (subresource === 'tasks') {
+    return {
+      actorOnly: true,
+      message: `${method} requires kagent actor credentials, which this API does not forward`,
+    };
   }
   if (subresource === 'memories' && method === 'List') {
     return {
@@ -362,7 +467,7 @@ const server = https.createServer(tls, async (req, res) => {
     return;
   }
   if (req.method === 'POST' && subresource === 'chat') {
-    await streamChat(req, res, namespace, name);
+    await handleChat(req, res, namespace, name);
     return;
   }
   if (req.method === 'POST') {
@@ -374,6 +479,17 @@ const server = https.createServer(tls, async (req, res) => {
       return;
     }
     const result = connect(subresource, method, body, namespace, name);
+    if (result?.actorOnly) {
+      json(res, 403, {
+        kind: 'Status',
+        apiVersion: 'v1',
+        status: 'Failure',
+        message: result.message,
+        reason: 'Forbidden',
+        code: 403,
+      });
+      return;
+    }
     if (!result) {
       json(res, 404, { error: 'unknown method' });
       return;

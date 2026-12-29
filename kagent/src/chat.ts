@@ -102,6 +102,43 @@ export function chatSessionKey(cluster: string, namespace: string, name: string)
   return `kagent-session:${cluster}:${namespace}/${name}`;
 }
 
+export function readChatSession(cluster: string, namespace: string, name: string) {
+  try {
+    return localStorage.getItem(chatSessionKey(cluster, namespace, name)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeChatSession(
+  cluster: string,
+  namespace: string,
+  name: string,
+  sessionId: string
+) {
+  localStorage.setItem(chatSessionKey(cluster, namespace, name), sessionId);
+}
+
+export function clearChatSession(cluster: string, namespace: string, name: string) {
+  localStorage.removeItem(chatSessionKey(cluster, namespace, name));
+}
+
+export function agentTabKey(cluster: string, namespace: string, name: string) {
+  return `kagent-tab:${cluster}:${namespace}/${name}`;
+}
+
+export function readAgentTab(cluster: string, namespace: string, name: string) {
+  try {
+    return localStorage.getItem(agentTabKey(cluster, namespace, name)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeAgentTab(cluster: string, namespace: string, name: string, tab: string) {
+  localStorage.setItem(agentTabKey(cluster, namespace, name), tab);
+}
+
 export function toolStatusLabel(status?: string): string {
   if (!status) return 'Running';
   const key = status.trim().toLowerCase();

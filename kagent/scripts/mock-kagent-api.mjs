@@ -8,6 +8,8 @@ const sessions = [
     name: 'Morning check',
     creator: 'admin@kagent.dev',
     state: 'RUNTIME_STATE_READY',
+    createdAt: '2026-12-29T08:00:00Z',
+    updatedAt: '2026-12-29T08:00:00Z',
     agent: { ref: { namespace: 'kagent', name: 'assistant' } },
   },
 ];
@@ -16,7 +18,20 @@ const tasks = {
     {
       id: 'task-1',
       contextId: '11111111-1111-4111-8111-111111111111',
-      status: { state: 'TASK_STATE_COMPLETED' },
+      status: { state: 'TASK_STATE_COMPLETED', timestamp: '2026-12-29T08:00:00Z' },
+      history: [
+        {
+          messageId: 'msg-user-1',
+          role: 'ROLE_USER',
+          parts: [{ text: 'Summarize this agent' }],
+        },
+      ],
+      artifacts: [
+        {
+          artifactId: 'reply',
+          parts: [{ text: 'The assistant Agent is Ready and streaming is enabled.' }],
+        },
+      ],
     },
   ],
 };
@@ -80,10 +95,50 @@ function agentCard(namespace, name) {
   };
 }
 
+function ensureSession(contextId, namespace, name) {
+  if (!sessions.some(item => item.id === contextId)) {
+    sessions.unshift({
+      id: contextId,
+      name: '',
+      creator: 'admin@kagent.dev',
+      state: 'RUNTIME_STATE_READY',
+      contextId,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      agent: { ref: { namespace, name } },
+    });
+  }
+  if (!tasks[contextId]) tasks[contextId] = [];
+}
+
+function rememberTask(contextId, task) {
+  const list = tasks[contextId] || [];
+  const index = list.findIndex(item => item.id === task.id);
+  if (index >= 0) list[index] = task;
+  else list.push(task);
+  tasks[contextId] = list;
+}
+
+function listTasks(body) {
+  const contextId = body?.params?.contextId || body?.params?.context_id || '';
+  const source = contextId ? tasks[contextId] || [] : Object.values(tasks).flat();
+  return {
+    jsonrpc: '2.0',
+    id: body.id,
+    result: { tasks: source, nextPageToken: '', pageSize: 50, totalSize: source.length },
+  };
+}
+
 async function streamChat(req, res, namespace, name) {
   const body = JSON.parse((await readBody(req)) || '{}');
+  if (body?.method === 'ListTasks' || body?.method === 'tasks/list') {
+    json(res, 200, listTasks(body));
+    return;
+  }
   const text = body?.params?.message?.parts?.[0]?.text || '';
   const contextId = body?.params?.message?.contextId || randomUUID();
+  const taskId = randomUUID();
+  ensureSession(contextId, namespace, name);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
@@ -141,6 +196,19 @@ async function streamChat(req, res, namespace, name) {
     jsonrpc: '2.0',
     result: { statusUpdate: { contextId, status: { state: 'TASK_STATE_COMPLETED' } } },
   });
+  rememberTask(contextId, {
+    id: taskId,
+    contextId,
+    status: { state: 'TASK_STATE_COMPLETED', timestamp: new Date().toISOString() },
+    history: [
+      {
+        messageId: body?.params?.message?.messageId || randomUUID(),
+        role: 'ROLE_USER',
+        parts: [{ text }],
+      },
+    ],
+    artifacts: [{ artifactId: 'reply', parts: [{ text: reply }] }],
+  });
   res.write('data: [DONE]\n\n');
   res.end();
 }
@@ -155,8 +223,8 @@ function connect(pathname, body) {
   if (service === 'kagent.api.v1.SessionService' && method === 'GetSession') {
     return { session: sessions.find(item => item.id === body.sessionId) || sessions[0] };
   }
-  if (service === 'kagent.runtime.v1.TaskStoreService' && method === 'ListTasks') {
-    return { result: { tasks: tasks[body.sessionId] || tasks[sessions[0].id] } };
+  if (service === 'kagent.runtime.v1.TaskStoreService') {
+    return { actorOnly: true };
   }
   if (service === 'kagent.runtime.v1.MemoryService' && method === 'List') {
     return {
@@ -232,6 +300,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const result = connect(url.pathname.replace(/^\/kagent-api\/api\//, ''), body);
+    if (result?.actorOnly) {
+      json(res, 403, { error: 'TaskStoreService requires kagent actor credentials' });
+      return;
+    }
     if (!result) {
       json(res, 404, { error: 'unknown method' });
       return;

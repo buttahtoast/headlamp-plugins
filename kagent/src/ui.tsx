@@ -16,10 +16,11 @@ import {
   Tabs,
   TextField,
 } from '@mui/material';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useHistory, useParams } from 'react-router-dom';
 import YAML from 'yaml';
+import { listSessionTasks } from './a2a';
 import {
   allowed,
   deleteResource,
@@ -29,7 +30,7 @@ import {
   resourcePermissions,
   saveResource,
 } from './api';
-import { chatSessionKey } from './chat';
+import { readAgentTab, readChatSession, writeAgentTab, writeChatSession } from './chat';
 import { AgentChat } from './ChatPanel';
 import { connectCall, services } from './connect';
 import {
@@ -393,7 +394,8 @@ function DetailPage({
   loading: boolean;
   onChanged: () => void;
 }) {
-  const [tab, setTab] = useState(descriptor.kind === 'Agent' ? 'overview' : 'overview');
+  const [tab, setTab] = useState('overview');
+  const tabRestored = useRef(false);
   const [permissions, setPermissions] = useState<Record<string, boolean>>({});
   const [yamlOpen, setYamlOpen] = useState(false);
   const [yamlText, setYamlText] = useState('');
@@ -401,6 +403,13 @@ function DetailPage({
   const [subresourcesAvailable, setSubresourcesAvailable] = useState(true);
   const controls = writeControlsAllowed(permissions);
   const mode = currentRuntimeMode();
+
+  useEffect(() => {
+    if (tabRestored.current || descriptor.kind !== 'Agent' || !item?.metadata.namespace) return;
+    tabRestored.current = true;
+    const stored = readAgentTab(cluster, item.metadata.namespace, item.metadata.name);
+    if (stored) setTab(stored);
+  }, [cluster, descriptor.kind, item]);
 
   useEffect(() => {
     if (!item) return;
@@ -481,7 +490,16 @@ function DetailPage({
         </Alert>
       )}
       {descriptor.kind === 'Agent' && (
-        <Tabs value={tab} onChange={(_event, value) => setTab(value)} sx={{ mb: 2 }}>
+        <Tabs
+          value={tab}
+          onChange={(_event, value) => {
+            setTab(value);
+            if (item.metadata.namespace) {
+              writeAgentTab(cluster, item.metadata.namespace, item.metadata.name, value);
+            }
+          }}
+          sx={{ mb: 2 }}
+        >
           <Tab value="overview" label="Overview" />
           <Tab value="chat" label="Chat" />
           <Tab value="sessions" label="Sessions" />
@@ -497,7 +515,17 @@ function DetailPage({
         <AgentChat item={item} permissions={permissions} client={runtimeClient(cluster, item)} />
       )}
       {descriptor.kind === 'Agent' && tab !== 'overview' && tab !== 'chat' && (
-        <RuntimePanel cluster={cluster} item={item} tab={tab} />
+        <RuntimePanel
+          cluster={cluster}
+          item={item}
+          tab={tab}
+          onResumeSession={() => {
+            setTab('chat');
+            if (item.metadata.namespace) {
+              writeAgentTab(cluster, item.metadata.namespace, item.metadata.name, 'chat');
+            }
+          }}
+        />
       )}
       <Dialog open={yamlOpen} onClose={() => setYamlOpen(false)} fullWidth maxWidth="md">
         <DialogTitle>Edit {item.metadata.name}</DialogTitle>
@@ -578,7 +606,17 @@ function OverviewDetail({ item, yaml }: { item: Manifest; yaml: string }) {
   );
 }
 
-function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest; tab: string }) {
+function RuntimePanel({
+  cluster,
+  item,
+  tab,
+  onResumeSession,
+}: {
+  cluster: string;
+  item: Manifest;
+  tab: string;
+  onResumeSession?: () => void;
+}) {
   const [rows, setRows] = useState<any[]>([]);
   const [detail, setDetail] = useState<any>();
   const [error, setError] = useState('');
@@ -615,17 +653,15 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
             setRows([]);
             setError('Select a session on the Sessions tab, then return here to list tasks.');
           } else {
-            const response = await connectCall<{ result?: { tasks?: any[] } }>(
+            const tasks = await listSessionTasks({
               client,
-              client.token,
-              {
-                service: services.tasks,
-                method: 'ListTasks',
-                body: { sessionId, request: { contextId: sessionId } },
-              },
-              abort.signal
-            );
-            setRows(response.result?.tasks || []);
+              namespace: agent.namespace!,
+              name: agent.name,
+              contextId: sessionId,
+              token: client.token,
+              signal: abort.signal,
+            });
+            setRows(tasks as any[]);
           }
         } else if (tab === 'memory') {
           const response = await connectCall<{ memories?: any[] }>(
@@ -699,7 +735,7 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
   ]);
 
   useEffect(() => {
-    const stored = sessionStorage.getItem(chatSessionKey(cluster, agent.namespace!, agent.name));
+    const stored = readChatSession(cluster, agent.namespace!, agent.name);
     if (stored) setSessionId(stored);
   }, [agent, cluster]);
 
@@ -719,11 +755,9 @@ function RuntimePanel({ cluster, item, tab }: { cluster: string; item: Manifest;
                 <Button
                   size="small"
                   onClick={() => {
-                    sessionStorage.setItem(
-                      chatSessionKey(cluster, agent.namespace!, agent.name),
-                      row.id
-                    );
+                    writeChatSession(cluster, agent.namespace!, agent.name, row.id);
                     setSessionId(row.id);
+                    onResumeSession?.();
                   }}
                 >
                   Use in chat
